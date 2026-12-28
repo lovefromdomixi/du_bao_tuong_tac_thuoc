@@ -1,0 +1,26 @@
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
+    volumes:
+      - ..:/workspaces/ddi-hybrid-cdss-ai:cached
+    command: sleep infinity
+    depends_on:
+      - mssql
+    environment:
+      DB_HOST: mssql
+      DB_PORT: "1433"
+      DB_NAME: DDI_CDSS
+      DB_USER: sa
+      DB_PASS: "DdiCdss@2026!"
+      DDI_DEFAULT_SOURCE: mssql_remote
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "DdiCdss@2026!"
+      MSSQL_PID: Express
+      MSSQL_MEMORY_LIMIT_MB: "2048"
+    ports:
+      - "1433:1433"
+    restart: unless-stopped

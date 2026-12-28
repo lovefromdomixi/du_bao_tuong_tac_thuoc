@@ -1,0 +1,35 @@
+drug_id,generic_name,ddinter_name,atc_code,pharmacological_class,primary_excretion_route,cyp3a4_substrate,cyp3a4_inhibitor,cyp3a4_inducer,cyp2c9_substrate,cyp2c9_inhibitor,cyp2c9_inducer,cyp2d6_substrate,cyp2d6_inhibitor,cyp2c19_substrate,cyp2c19_inhibitor,pgp_substrate,pgp_inhibitor,protein_binding_high,narrow_therapeutic_index,potassium_effect,bleeding_risk_score,gi_ulcer_risk,myopathy_risk,qt_prolongation_risk,nephrotoxicity_risk,hypotension_risk,serotonergic_risk,cns_depression_risk,reference_source
+1,warfarin,Warfarin,B01AA03,Anticoagulant_VKA,Hepatic,1,0,0,2,0,0,0,0,0,0,0,0,1,1,0,3,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+2,rivaroxaban,Rivaroxaban,B01AF01,Anticoagulant_DOAC,Mixed,2,0,0,0,0,0,0,0,0,0,1,0,1,0,0,3,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+3,aspirin,Acetylsalicylic acid,B01AC06,Antiplatelet_NSAID,Renal,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,2,1,0,0,1,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+4,clopidogrel,Clopidogrel,B01AC04,Antiplatelet_P2Y12,Mixed,1,0,0,0,0,0,0,0,2,0,0,0,1,0,0,2,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+5,ibuprofen,Ibuprofen,M01AE01,NSAID,Renal,0,0,0,1,1,0,0,0,0,0,0,0,1,0,0,2,1,0,0,1,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+6,naproxen,Naproxen,M01AE02,NSAID,Renal,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,2,1,0,0,1,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+7,celecoxib,Celecoxib,M01AH01,NSAID_COX2,Hepatic,0,0,0,2,0,0,0,1,0,0,0,0,1,0,0,1,1,0,0,1,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+8,paracetamol,Acetaminophen,N02BE01,Analgesic_NonNSAID,Hepatic,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+9,enalapril,Enalapril,C09AA02,ACE_Inhibitor,Renal,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+10,lisinopril,Lisinopril,C09AA03,ACE_Inhibitor,Renal,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+11,losartan,Losartan,C09CA01,ARB,Mixed,1,0,0,2,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+12,spironolactone,Spironolactone,C03DA01,K_Sparing_Diuretic,Mixed,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+13,amiloride,Amiloride,C03DB01,K_Sparing_Diuretic,Renal,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+14,furosemide,Furosemide,C03CA01,Loop_Diuretic,Renal,0,0,0,0,0,0,0,0,0,0,0,0,1,0,-1,0,0,0,0,1,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+15,simvastatin,Simvastatin,C10AA01,Statin,Hepatic,2,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+16,atorvastatin,Atorvastatin,C10AA05,Statin,Biliary,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+17,pravastatin,Pravastatin,C10AA03,Statin,Mixed,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+18,rosuvastatin,Rosuvastatin,C10AA07,Statin,Biliary,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+19,clarithromycin,Clarithromycin,J01FA09,Macrolide,Mixed,1,2,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,2,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+20,erythromycin,Erythromycin,J01FA01,Macrolide,Biliary,1,2,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,2,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+21,azithromycin,Azithromycin,J01FA10,Macrolide,Biliary,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+22,fluconazole,Fluconazole,J02AC01,Azole_Antifungal,Renal,0,1,0,0,2,0,0,0,0,2,0,0,0,0,0,0,0,0,2,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+23,omeprazole,Omeprazole,A02BC01,PPI,Hepatic,1,0,0,0,0,0,0,0,2,2,0,0,1,0,0,0,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+24,pantoprazole,Pantoprazole,A02BC02,PPI,Hepatic,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+25,fluoxetine,Fluoxetine,N06AB03,SSRI,Hepatic,0,0,0,0,1,0,1,2,0,2,0,0,1,0,0,1,0,0,1,0,0,1,1,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+26,sertraline,Sertraline,N06AB06,SSRI,Hepatic,0,0,0,0,0,0,0,1,1,0,0,0,1,0,0,1,0,0,1,0,0,1,1,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+27,amlodipine,Amlodipine,C08CA01,CCB_DHP,Hepatic,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+28,verapamil,Verapamil,C08DA01,CCB_NonDHP,Hepatic,2,2,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+29,metoprolol,Metoprolol,C07AB02,Beta_Blocker,Hepatic,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+30,amiodarone,Amiodarone,C01BD01,Antiarrhythmic_III,Biliary,1,2,0,0,2,0,0,2,0,0,0,1,1,1,0,0,0,0,2,0,1,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+31,ciprofloxacin,Ciprofloxacin,J01MA02,Fluoroquinolone,Renal,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,1,0,0,0,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+32,tramadol,Tramadol,N02AX02,Opioid_Analgesic,Renal,1,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,1,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+33,carbamazepine,Carbamazepine,N03AF01,Anticonvulsant,Hepatic,2,0,2,0,0,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
+34,cetirizine,Cetirizine,R06AE07,Antihistamine_2G,Renal,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,FDA CYP/Transporter Table; WHO ATC; DrugBank/DailyMed
