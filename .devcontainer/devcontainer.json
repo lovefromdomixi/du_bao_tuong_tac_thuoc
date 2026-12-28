@@ -2,15 +2,15 @@
   "name": "DDI Hybrid CDSS (SQL Server 2022 + Python ML)",
   "dockerComposeFile": "docker-compose.yml",
   "service": "app",
-  "workspaceFolder": "/workspaces/ddi-hybrid-cdss-ai",
+  "workspaceFolder": "/workspaces/du_bao_tuong_tac_thuoc",
   "hostRequirements": {
     "cpus": 2,
     "memory": "8gb",
     "storage": "32gb"
   },
-  "forwardPorts": [1433],
+  "forwardPorts": ["mssql:1433"],
   "portsAttributes": {
-    "1433": {
+    "mssql:1433": {
       "label": "SQL Server 2022",
       "onAutoForward": "silent"
     }

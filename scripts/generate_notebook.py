@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import nbformat as nbf
 
-NB_PATH = Path(r"c:\Users\murak\Downloads\AI\ddi_project\notebooks\DDI_Hybrid_CDSS_Colab.ipynb")
+DEFAULT_NB_PATH = (
+    Path(__file__).resolve().parent.parent / "notebooks" / "DDI_Hybrid_CDSS_Colab.ipynb"
+)
 
 
 def md(text: str):
@@ -41,9 +44,9 @@ def build_notebook() -> nbf.NotebookNode:
             """
 ## 0. Thiết lập môi trường & Nạp dữ liệu 3 chế độ (`snapshot` | `mssql_local` | `mssql_remote`)
 - Trên **Google Colab**, bỏ chú thích dòng `pip install` để cài đặt nhanh các thư viện mở rộng (`shap`, `sqlalchemy`, `pymssql`).
-- **Mặc định (`DATA_SOURCE = "snapshot"`):** Đọc bản xuất đồng nhất từ `dbo.vw_DDI_Pair_Features` (chạy ngay trên Colab mà không cần mở cổng mạng).
+- **Mặc định (`DATA_SOURCE = "snapshot"`):** Đọc bản xuất đồng nhất từ `dbo.vw_DDI_Pair_Features` (chạy ngay trên Colab mà không cần mở cổng mạng, giữ nguyên 24 chuỗi `"None"` khớp 100% SQL Server).
 - **Cục bộ (`DATA_SOURCE = "mssql_local"`):** Kết nối trực tiếp tới SQL Server `MSSQLSERVER` trên Windows bằng `pyodbc` + `ODBC Driver 18`.
-- **Tùy chọn từ Colab về SQL Server cục bộ (`DATA_SOURCE = "mssql_remote"`):** Qua TCP tunnel (vd. `ngrok`), lưu `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` trong **Colab Secrets** (biểu tượng chìa khóa).
+- **Tùy chọn từ Colab / Codespaces về SQL Server (`DATA_SOURCE = "mssql_remote"`):** Lưu `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` trong **Colab Secrets** hoặc biến môi trường.
             """
         ),
         code(
@@ -61,24 +64,23 @@ import numpy as np
 import pandas as pd
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import average_precision_score, precision_recall_curve, roc_auc_score, roc_curve
-from sklearn.model_selection import StratifiedKFold
 
 warnings.filterwarnings("ignore")
 plt.rcParams["figure.dpi"] = 110
 plt.rcParams["font.size"] = 10
 
-# Tự động định vị thư mục gốc dự án (hoạt động trên cả Jupyter cục bộ và Colab)
+# Tự động định vị thư mục gốc dự án (hoạt động trên Jupyter cục bộ, Codespaces và Colab)
 CANDIDATES = [
     Path.cwd(),
     Path.cwd().parent,
-    Path("/workspaces/ddi-hybrid-cdss-ai"),
-    Path("/content/ddi_project"),
-    Path("/content/drive/MyDrive/ddi_project"),
+    Path("/workspaces/du_bao_tuong_tac_thuoc"),
+    Path("/content/du_bao_tuong_tac_thuoc"),
+    Path("/content/drive/MyDrive/du_bao_tuong_tac_thuoc"),
 ]
 PROJECT_DIR = next((p for p in CANDIDATES if (p / "src" / "ddi_core.py").exists()), None)
 if PROJECT_DIR is None:
     raise FileNotFoundError(
-        "Không tìm thấy src/ddi_core.py. Trên Colab, hãy upload thư mục ddi_project/ vào /content/ddi_project."
+        "Không tìm thấy src/ddi_core.py. Trên Colab, hãy upload thư mục du_bao_tuong_tac_thuoc/ vào /content/du_bao_tuong_tac_thuoc."
     )
 if str(PROJECT_DIR / "src") not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR / "src"))
@@ -114,35 +116,43 @@ print(f"Kiểm tra phạm vi (không có metformin): {'metformin' not in set(dru
 ## 1. Khám phá & Kiểm toán Chất lượng Dữ liệu (EDA — theo Bài 1 *"Dữ liệu trước, AI sau"*)
 Dữ liệu nhãn thực được trích xuất từ **7 tệp ATC của DDInter** (`A, B, C, J, M, N, R`) và ánh xạ chuẩn về **34 thuốc ngoại trú → $\\binom{34}{2} = 561$ cặp không thứ tự**:
 - Nhãn nhị phân: `has_ddi = 1` nếu `severity_label ∈ {Major, Moderate}`; `has_ddi = 0` nếu `severity_label ∈ {Minor, Unknown, None}`.
-- Toàn bộ 3 cặp hạt giống Câu 5 đều được giữ ở mức `Major` trong DDInter.
+- Toàn bộ 3 cặp hạt giống Câu 5 đều được kiểm chứng ở mức `Major` trong DDInter.
+- **Lưu ý minh bạch dữ liệu kiểu Positive–Unlabeled (PU):** Trong DDInter, nhãn **`Unknown` (291/561 cặp = 51,9% dữ liệu, chiếm 86,9% lớp `has_ddi = 0`)** có nghĩa là *cặp thuốc có xuất hiện trong CSDL DDInter nhưng chưa được phân mức độ*, **không đồng nghĩa "an toàn tuyệt đối"** (ví dụ `enalapril + lisinopril` — phối hợp kép 2 thuốc ức chế men chuyển có nguy cơ tăng kali máu/suy thận trên lâm sàng nhưng DDInter ghi `Unknown`, nên bị gán `has_ddi = 0`). Vì vậy, kết quả dự đoán `has_ddi = 0` chỉ diễn giải là *"không thuộc nhóm tương tác Major/Moderate đã ghi nhận trong DDInter"*, không phải chứng nhận an toàn tuyệt đối.
             """
         ),
         code(
             """
 # Kiểm tra chất lượng dữ liệu (missing, trùng lặp, chuẩn hóa thứ tự drug_id_1 < drug_id_2)
 print("Missing trong bảng Drugs:", int(drugs_df.isna().sum().sum()))
-print("Missing trong bảng LabeledPairs (trừ mechanism_summary rỗng của cặp âm):",
-      int(pairs_df.drop(columns=["mechanism_summary"]).isna().sum().sum()))
+print(
+    "Missing trong bảng LabeledPairs (trừ mechanism_summary rỗng của cặp âm):",
+    int(pairs_df.drop(columns=["mechanism_summary"]).isna().sum().sum()),
+)
 print("Mọi cặp đều chuẩn hóa drug_id_1 < drug_id_2:", bool((pairs_df["drug_id_1"] < pairs_df["drug_id_2"]).all()))
 
 sev_counts = pairs_df["severity_label"].value_counts().reindex(
     ["Major", "Moderate", "Minor", "Unknown", "None"], fill_value=0
 )
 pos_rate = pairs_df["has_ddi"].mean()
-print(f"\\nTỷ lệ dương tính nhị phân (Major + Moderate): {int(pairs_df['has_ddi'].sum())}/{len(pairs_df)} = {pos_rate:.1%}")
+print(f"Phân bố 5 mức độ (tổng = {int(sev_counts.sum())}/{len(pairs_df)}): {sev_counts.to_dict()}")
+print(f"Tỷ lệ dương tính nhị phân (Major + Moderate): {int(pairs_df['has_ddi'].sum())}/{len(pairs_df)} = {pos_rate:.1%}")
+print(f"Tỷ lệ nhãn 'Unknown' (Positive-Unlabeled) trong lớp âm: {int(sev_counts['Unknown'])}/{int((pairs_df['has_ddi'] == 0).sum())} = {sev_counts['Unknown'] / (pairs_df['has_ddi'] == 0).sum():.1%}")
 
-fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.0))
+fig, axes = plt.subplots(1, 2, figsize=(13.2, 6.4), gridspec_kw={"width_ratios": [1.0, 1.25]})
 colors = ["#c0392b", "#e67e22", "#f1c40f", "#95a5a6", "#2ecc71"]
 axes[0].bar(sev_counts.index, sev_counts.values, color=colors, edgecolor="#333", linewidth=0.6)
 for i, v in enumerate(sev_counts.values):
-    axes[0].text(i, v + 4, str(v), ha="center", fontweight="bold")
+    axes[0].text(i, v + 5, str(v), ha="center", va="bottom", fontweight="bold")
+axes[0].set_ylim(0, int(sev_counts.max()) * 1.13)
 axes[0].set_title("Phân bố mức độ DDI trên 561 cặp (Nguồn: DDInter)")
 axes[0].set_ylabel("Số lượng cặp thuốc")
 axes[0].grid(axis="y", alpha=0.3)
 
 class_counts = drugs_df["pharmacological_class"].value_counts().sort_values()
 axes[1].barh(class_counts.index, class_counts.values, color="#3498db", edgecolor="#333", linewidth=0.5)
-axes[1].set_title("Phân bố 34 thuốc theo nhóm dược lý")
+axes[1].set_xlim(0, int(class_counts.max()) + 0.6)
+axes[1].tick_params(axis="y", labelsize=9)
+axes[1].set_title("Phân bố 34 thuốc theo 24 nhóm dược lý")
 axes[1].set_xlabel("Số hoạt chất")
 axes[1].grid(axis="x", alpha=0.3)
 plt.tight_layout()
@@ -181,13 +191,13 @@ for r in alerts_cw10:
             """
 ## 3. Mức 2: Mô hình Học máy — Khung Lesson 2 Classwork 6 & Kiểm định Chống Rò rỉ
 Ta kiểm định **2 bộ đặc trưng đối xứng** (chứng minh vai trò của toán tử tương tác sinh học chéo):
-- **Tập A (`FEATURE_SET_A_COLS`):** Gộp đối xứng thuần (`sum`, `max`, `min`, `abs_diff`) + nhóm dược lý.
-- **Tập B (`FEATURE_SET_B_COLS`):** Tập A + các toán tử chéo PK/PD tổng quát (`pk_cyp3a4_inh_sub`, `pd_both_raise_k`, `pd_bleeding_prod`, ... — **không gắn tên thuốc**, tránh rò rỉ mục tiêu).
+- **Tập A (`FEATURE_SET_A_COLS`, 104 đặc trưng):** Gộp đối xứng thuần (`sum`, `max`, `min`, `abs_diff`) + nhóm dược lý.
+- **Tập B (`FEATURE_SET_B_COLS`, 123 đặc trưng):** Tập A + 19 toán tử chéo PK/PD tổng quát (`pk_cyp3a4_inh_sub`, `pd_both_raise_k`, `pd_bleeding_prod`, ... — **không gắn tên thuốc**, tránh rò rỉ mục tiêu).
 
 Và đánh giá trên **3 chế độ nghiêm ngặt**:
-- **C1 (`StratifiedKFold`, 5 fold):** Dự đoán cặp bị thiếu giữa các thuốc đã biết.
-- **C2 (`Warm–Cold`):** 1 thuốc đã thấy + **1 thuốc hoàn toàn mới** chưa có trong tập train.
-- **C3 (`Cold–Cold`):** **Cả 2 thuốc hoàn toàn mới** (bài kiểm tra tổng quát hóa khắt khe nhất, không rò rỉ đỉnh thuốc!).
+- **C1 (`StratifiedKFold`, 5 fold, `n = 561`):** Dự đoán cặp bị thiếu giữa các thuốc đã biết.
+- **C2 (`Warm–Cold`, `n = 924` lượt đánh giá trên 462 cặp khác fold):** 1 thuốc đã thấy + **1 thuốc hoàn toàn mới** chưa có trong tập train. Vì chia 5 fold theo đỉnh trên 34 thuốc (kích thước 7, 7, 7, 7, 6), mỗi trong **462 cặp khác fold** được đánh giá **2 lần** (1 lần thuốc A làm cold, 1 lần thuốc B làm cold → `462 × 2 = 924` lượt).
+- **C3 (`Cold–Cold`, `n = 99` cặp cùng fold):** **Cả 2 thuốc hoàn toàn mới** (bài kiểm tra tổng quát hóa khắt khe nhất, không rò rỉ đỉnh thuốc). Lưu ý **cỡ mẫu C3 nhỏ** (`99` cặp gồm `43` dương tính và chỉ **`11` cặp `Major`** → ví dụ `major_recall = 0.909` tương ứng `10/11` cặp), nên các chỉ số C3 có khoảng tin cậy rộng và cần đọc song song với C2 (`n = 924`).
             """
         ),
         code(
@@ -201,6 +211,15 @@ sym_ok = all(
 print("Bất biến thứ tự đặc trưng Phi(A, B) == Phi(B, A):", sym_ok)
 print("Kiểm tra verapamil + paracetamol không bị báo giả CYP3A4:",
       core.compute_pair_features(d_idx.loc["verapamil"], d_idx.loc["paracetamol"])["pk_cyp3a4_inh_sub"] == 0)
+
+# Kiểm chứng quy mô chia đỉnh C2 / C3
+v_folds = core.vertex_level_drug_kfold(features_df, drugs_df, n_splits=5, random_state=42)
+c2_all_pos = [int(i) for f in v_folds for i in f["c2_idx"]]
+c3_all_pos = [int(i) for f in v_folds for i in f["c3_idx"]]
+c3_maj = int((features_df.iloc[c3_all_pos]["severity_label"] == "Major").sum())
+c3_pos = int(features_df.iloc[c3_all_pos]["has_ddi"].sum())
+print(f"C2 Warm-Cold: {len(c2_all_pos)} lượt đánh giá = {len(set(c2_all_pos))} cặp khác fold × 2 chiều")
+print(f"C3 Cold-Cold: {len(c3_all_pos)} cặp duy nhất ({c3_pos} dương tính, chỉ {c3_maj} cặp Major -> khoảng tin cậy rộng)")
 
 # Chạy Feature Ablation: Tập A vs Tập B (Logistic Regression vs Gradient Boosting có GridSearchCV)
 res_setA = core.train_and_compare_models(
@@ -264,9 +283,13 @@ plt.show()
         md(
             """
 ## 4. Đánh giá Lâm sàng Nâng cao (Lesson 2 CW7, CW8, CW9, CW11)
-- **CW7 (Calibration):** Kiểm tra độ khớp giữa xác suất dự báo và tỷ lệ DDI thực tế (Brier score, O/E ratio, biểu đồ 5 nhóm phân vị).
+- **CW7 (Calibration):** Kiểm tra độ khớp giữa xác suất dự báo và tỷ lệ DDI thực tế trên chế độ khắt khe `C2 Warm-Cold` (Brier score, O/E ratio, biểu đồ 5 nhóm phân vị).
 - **CW8 (DCA — Net Benefit):** So sánh lợi ích ròng của LR và GB với 2 chiến lược cực đoan *Cảnh báo tất cả (Treat All)* và *Không cảnh báo (Treat None)*.
-- **CW11 (Subgroup Audit):** Kiểm toán độ nhạy theo mức độ nghiêm trọng (`Major` vs `Moderate`) và theo nhóm thuốc/cơ chế PK–PD để đảm bảo chỉ số trung bình không che lấp điểm yếu cục bộ.
+- **Kiểm định chuyển giao ngưỡng (Threshold Transfer Audit `C1 → C2 → C3`):** Vì ngưỡng `tau_high` ưu tiên `Recall >= 0.85` được tối ưu trên `C1 OOF`, việc đánh giá ngược lại trên chính `C1 OOF` mang độ lạc quan chọn ngưỡng; do đó ta kiểm chứng ngay mức suy giảm Recall/FPR khi mang cùng ngưỡng đó sang **C2 Warm-Cold** và **C3 Cold-Cold**.
+- **CW11 (Subgroup Audit — Phân nhóm ĐỘC LẬP với đặc trưng đầu vào):** Kiểm toán hiệu năng theo các lát cắt không phụ thuộc feature đầu vào:
+  1. **Mức độ nghiêm trọng DDInter:** `Major`, `Moderate`, và tách riêng các nhóm lớp âm (`Minor`, `Unknown` kiểu PU, `None`).
+  2. **Nhóm giải phẫu – điều trị WHO ATC bậc 1 (`atc_code[0]`):** lấy từ mã ATC độc lập (không nằm trong 123 đặc trưng Tập A/B) và nhóm dược lý `pharmacological_class`.
+  - *Lưu ý chống rò rỉ vòng tròn (Circularity):* Cột `mechanism_summary` (`PK` / `PK+PD` / `PD/Other`) trong CSV được suy xác định từ các thuộc tính PK/PD của bảng `Drugs` (không phải nhãn cơ chế độc lập trích từ DDInter — ví dụ `simvastatin + amlodipine` là tương tác `Major` qua CYP3A4 nhưng bị gắn `PD/Other` do `amlodipine` có `cyp3a4_inhibitor = 0`). Vì vậy `mechanism_summary` **không** được dùng làm tiêu chuẩn phân nhóm chính trong CW11 mà chỉ ghi chú chẩn đoán phụ.
             """
         ),
         code(
@@ -275,7 +298,6 @@ plt.show()
 y_c2 = res_setB["oof_c2"]["LogisticRegression"][0]
 p_lr_c2 = res_setB["oof_c2"]["LogisticRegression"][1]
 p_gb_c2 = res_setB["oof_c2"]["GradientBoosting"][1]
-s_c2 = res_setB["oof_c2"]["LogisticRegression"][2]
 
 fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.4))
 
@@ -312,7 +334,7 @@ axes[1].grid(alpha=0.3)
 plt.tight_layout()
 plt.show()
 
-# Tối ưu ngưỡng phân loại ưu tiên độ nhạy (Recall >= 0.85) trên C1 OOF
+# Chọn mô hình tốt hơn theo PR-AUC trên C2 Warm-Cold & tối ưu ngưỡng Recall >= 0.85 trên C1 OOF
 best_model_name = "GradientBoosting" if (
     res_setB["summary"].query("regime=='C2_WarmCold' & model=='GradientBoosting'")["pr_auc"].iloc[0]
     >= res_setB["summary"].query("regime=='C2_WarmCold' & model=='LogisticRegression'")["pr_auc"].iloc[0]
@@ -321,43 +343,98 @@ print(f"Mô hình tốt hơn theo PR-AUC (C2 Warm-Cold): {best_model_name}")
 
 tau_high_lr = core.select_threshold_for_recall(y_all, res_setB["oof_c1"]["LogisticRegression"], min_recall=0.85)
 tau_high_gb = core.select_threshold_for_recall(y_all, res_setB["oof_c1"]["GradientBoosting"], min_recall=0.85)
-print(f"Ngưỡng tối ưu đạt Recall >= 0.85 (C1 OOF): LR tau={tau_high_lr:.2f} | GB tau={tau_high_gb:.2f}")
+print(f"Ngưỡng chọn trên C1 OOF để đạt Recall >= 0.85: LR tau={tau_high_lr:.2f} | GB tau={tau_high_gb:.2f}")
 
-# CW11: Kiểm toán theo mức độ (Major vs Moderate) & cơ chế (PK vs PD/Other)
+# 4.1 Kiểm định chuyển giao ngưỡng từ C1 sang C2 và C3 (đo độ lạc quan chọn ngưỡng)
+transfer_rows = []
+sev_all = features_df["severity_label"].astype(str).values
+for m, tau in [("LogisticRegression", tau_high_lr), ("GradientBoosting", tau_high_gb)]:
+    for reg_name, yt, yp, sv in [
+        ("C1_Pair_CV (tập chọn tau)", y_all, res_setB["oof_c1"][m], sev_all),
+        ("C2_WarmCold (1 thuốc mới)", *res_setB["oof_c2"][m]),
+        ("C3_ColdCold (2 thuốc mới, n=99)", *res_setB["oof_c3"][m]),
+    ]:
+        met = core.evaluate_binary_metrics(yt, yp, threshold=tau, severity_labels=sv)
+        transfer_rows.append({
+            "model": m, "regime": reg_name, "tau": round(tau, 2), "n": int(met["n"]),
+            "recall": round(met["recall"], 3), "precision": round(met["precision"], 3),
+            "fpr": round(met["fpr"], 3), "major_recall": round(met["major_recall"], 3),
+        })
+print("\\n=== KIỂM ĐỊNH CHUYỂN GIAO NGƯỠNG (C1 -> C2 -> C3) ===")
+display(pd.DataFrame(transfer_rows))
+
+# 4.2 CW11 — Kiểm toán phân nhóm ĐỘC LẬP với feature đầu vào:
+# (a) Mức độ DDInter (Major, Moderate, Minor, Unknown-PU, None)
+# (b) Chương WHO ATC bậc 1 (atc_code[0], KHÔNG nằm trong 123 đặc trưng đầu vào)
+atc_by_id = dict(zip(drugs_df["drug_id"].astype(int), drugs_df["atc_code"].astype(str).str[0]))
+atc1 = features_df["drug_id_1"].astype(int).map(atc_by_id)
+atc2 = features_df["drug_id_2"].astype(int).map(atc_by_id)
+atc_labels = {
+    "B": "ATC B — Huyết học / Chống đông (dương tính)",
+    "C": "ATC C — Tim mạch (dương tính)",
+    "J": "ATC J — Kháng sinh / Kháng nấm (dương tính)",
+    "M": "ATC M — Cơ-xương-khớp / NSAID (dương tính)",
+    "N": "ATC N — Thần kinh / Giảm đau (dương tính)",
+    "A": "ATC A — Tiêu hóa / PPI (dương tính)",
+    "R": "ATC R — Hô hấp / Kháng histamin (dương tính)",
+}
+
 audit_rows = []
-for m in ["LogisticRegression", "GradientBoosting"]:
+for m, tau in [("LogisticRegression", tau_high_lr), ("GradientBoosting", tau_high_gb)]:
     p = res_setB["oof_c1"][m]
-    tau = tau_high_lr if m == "LogisticRegression" else tau_high_gb
-    for grp_name, mask in [
-        ("Major", features_df["severity_label"] == "Major"),
-        ("Moderate", features_df["severity_label"] == "Moderate"),
-        ("Cơ chế có PK (inh/ind)", (features_df["has_ddi"] == 1) & (features_df["mechanism_summary"].str.contains("PK"))),
-        ("Cơ chế PD/Khác", (features_df["has_ddi"] == 1) & (features_df["mechanism_summary"] == "PD/Other")),
-        ("Cặp âm (Minor/Unknown/None)", features_df["has_ddi"] == 0),
+    # Nhóm theo mức độ DDInter (hoàn toàn độc lập feature)
+    for grp_name, mask, is_neg in [
+        ("DDInter: Major", features_df["severity_label"] == "Major", False),
+        ("DDInter: Moderate", features_df["severity_label"] == "Moderate", False),
+        ("DDInter âm: Minor", features_df["severity_label"] == "Minor", True),
+        ("DDInter âm: Unknown (PU)", features_df["severity_label"] == "Unknown", True),
+        ("DDInter âm: None", features_df["severity_label"] == "None", True),
     ]:
         sub_p = p[mask.values]
-        if grp_name.startswith("Cặp âm"):
-            rate_name, rate_val = "FPR (báo giả)", float((sub_p >= tau).mean())
-        else:
-            rate_name, rate_val = "Recall (bắt đúng)", float((sub_p >= tau).mean())
-        audit_rows.append({"model": m, "subgroup": grp_name, "n": int(mask.sum()), "metric": rate_name, "value": round(rate_val, 3), "mean_prob": round(float(sub_p.mean()), 3)})
+        metric_name = "FPR (báo giả)" if is_neg else "Recall (bắt đúng)"
+        audit_rows.append({
+            "model": m, "subgroup_independent": grp_name, "n": int(mask.sum()),
+            "metric": metric_name, "value": round(float((sub_p >= tau).mean()), 3),
+            "mean_prob": round(float(sub_p.mean()), 3),
+        })
+    # Nhóm theo chương WHO ATC bậc 1 trên các cặp dương tính
+    for code, label in atc_labels.items():
+        mask = (features_df["has_ddi"] == 1) & ((atc1 == code) | (atc2 == code))
+        sub_p = p[mask.values]
+        audit_rows.append({
+            "model": m, "subgroup_independent": label, "n": int(mask.sum()),
+            "metric": "Recall (bắt đúng)", "value": round(float((sub_p >= tau).mean()), 3),
+            "mean_prob": round(float(sub_p.mean()), 3),
+        })
 
-print("\\n=== CW11 — KIỂM TOÁN PHÂN NHÓM (C1 OOF, NGƯỠNG ƯU TIÊN RECALL >= 0.85) ===")
-pd.DataFrame(audit_rows)
+print("\\n=== CW11 — KIỂM TOÁN PHÂN NHÓM ĐỘC LẬP FEATURE (DDInter Severity & WHO ATC, C1 OOF) ===")
+display(pd.DataFrame(audit_rows))
+
+# Ghi chú chẩn đoán phụ (minh bạch nguồn gốc mechanism_summary để tránh rò rỉ vòng tròn)
+pk_derived_mask = (features_df["has_ddi"] == 1) & (features_df["mechanism_summary"].fillna("").str.contains("PK"))
+pd_derived_mask = (features_df["has_ddi"] == 1) & (features_df["mechanism_summary"].fillna("") == "PD/Other")
+p_gb = res_setB["oof_c1"]["GradientBoosting"]
+print(
+    "\\n[Chẩn đoán phụ — KHÔNG dùng làm kiểm toán độc lập]: "
+    f"Trên lát cắt suy từ thuộc tính PK bảng Drugs (mechanism_summary chứa 'PK', n={int(pk_derived_mask.sum())}), "
+    f"GB Recall={float((p_gb[pk_derived_mask.values] >= tau_high_gb).mean()):.3f} vs nhóm 'PD/Other' (n={int(pd_derived_mask.sum())}): "
+    f"{float((p_gb[pd_derived_mask.values] >= tau_high_gb).mean()):.3f}. "
+    "Lưu ý cột này tổng hợp từ chính feature đầu vào (không lấy từ DDInter; vd. simvastatin + amlodipine là Major CYP3A4 nhưng bị gắn 'PD/Other' vì amlodipine có cyp3a4_inhibitor=0)."
+)
             """
         ),
         md(
             """
-## 5. Đối đầu Trực tiếp Mức 1 vs Mức 2 & Kiểm thử Đối chứng Âm tính cùng nhóm
-1. **Seed-Rule Blindfold:** Kho luật Mức 1 chỉ chứa 3 cặp hạt giống Câu 5; so sánh hiệu năng trên:
-   - *(a)* 3 cặp trong luật (Mức 1 đạt 100%).
-   - *(b)* **558 cặp ngoài luật** (Mức 1 có **Recall = 0%** — điểm mù tuyệt đối; Mức 2 thu hồi được phần lớn tương tác!).
-2. **Intra-Class Negative Control Check:** Kiểm tra các cặp an toàn cùng nhóm (`pravastatin + azithromycin`, `paracetamol + enalapril`, `paracetamol + ibuprofen`, `cetirizine + simvastatin`) đối chiếu cặp dương tính tương ứng.
+## 5. Đối đầu Trực tiếp Mức 1 vs Mức 2 & Kiểm thử Đối chứng Cùng nhóm
+1. **Seed-Rule Blindfold (nhấn mạnh giá trị thực của ML ở C2/C3):**
+   - Kho luật Mức 1 chỉ nạp **3 cặp hạt giống Câu 5** (Mức 1 đạt 100% trên 3 cặp này nhưng **Recall = 0%** trên 558 cặp ngoài luật).
+   - **Lưu ý phương pháp:** Trong chế độ `C1 OOF`, mô hình ML được huấn luyện trên ~449 cặp gắn nhãn DDInter mỗi fold (gồm cả 3 cặp hạt giống trong 4/5 fold), nên so sánh 3 luật vs ~449 nhãn chỉ minh họa khả năng **bổ khuyết kho luật chưa đầy đủ**. Bằng chứng thuyết phục nhất cho giá trị tổng quát hóa của ML so với kho luật tĩnh là chế độ **`C2 Warm-Cold` (1 thuốc hoàn toàn mới)** và **`C3 Cold-Cold` (2 thuốc hoàn toàn mới)** được trình bày song song ngay trong bảng dưới.
+2. **Kiểm thử các cặp đối chứng cùng nhóm (dự báo ngoài fold C1):** So sánh các cặp dương tính với các cặp chưa ghi nhận Major/Moderate (`DDInter = Unknown`, lưu ý bản chất Positive–Unlabeled — gồm cả trường hợp đặc biệt `enalapril + lisinopril` kép 2 ACEi).
             """
         ),
         code(
             """
-# 5.1 Seed-Rule Blindfold: Level 1 (3 luật Câu 5) vs Level 2 (LR, GB) trên 558 cặp ngoài luật
+# 5.1 Seed-Rule Blindfold: Level 1 (3 luật Câu 5) vs Level 2 (C1 ngoài luật, C2 Warm-Cold, C3 Cold-Cold)
 seed_set = {frozenset({r["drug_name_1"], r["drug_name_2"]}) for _, r in rules_df.iterrows()}
 is_seed = features_df.apply(lambda r: frozenset({r["drug_name_1"], r["drug_name_2"]}) in seed_set, axis=1).values
 
@@ -366,37 +443,63 @@ y_unseen = features_df.loc[unseen_mask, "has_ddi"].astype(int).values
 sev_unseen = features_df.loc[unseen_mask, "severity_label"].astype(str).values
 
 blindfold_rows = [
-    {"slice": "3 cặp trong luật Câu 5", "system": "Mức 1 (SQL Rules)", "recall": 1.0, "precision": 1.0, "f1": 1.0, "major_recall": 1.0},
-    {"slice": "558 cặp ngoài luật", "system": "Mức 1 (SQL Rules)", "recall": 0.0, "precision": 0.0, "f1": 0.0, "major_recall": 0.0},
+    {"slice": "3 cặp trong luật Câu 5", "system": "Mức 1 (SQL Rules)", "n": 3, "recall": 1.0, "precision": 1.0, "f1": 1.0, "major_recall": 1.0},
+    {"slice": "558 cặp ngoài luật (C1)", "system": "Mức 1 (SQL Rules)", "n": 558, "recall": 0.0, "precision": 0.0, "f1": 0.0, "major_recall": 0.0},
 ]
 for m, tau in [("LogisticRegression", tau_high_lr), ("GradientBoosting", tau_high_gb)]:
     p_unseen = res_setB["oof_c1"][m][unseen_mask]
     met = core.evaluate_binary_metrics(y_unseen, p_unseen, threshold=tau, severity_labels=sev_unseen)
     blindfold_rows.append({
-        "slice": "558 cặp ngoài luật",
+        "slice": "558 cặp ngoài luật (C1)",
         "system": f"Mức 2 ({m}, tau={tau:.2f})",
+        "n": int(met["n"]),
         "recall": round(met["recall"], 3),
         "precision": round(met["precision"], 3),
         "f1": round(met["f1"], 3),
         "major_recall": round(met["major_recall"], 3),
     })
 
+# Bổ sung kết quả C2 Warm-Cold và C3 Cold-Cold (giá trị tổng quát hóa thật của ML với thuốc mới)
+for reg_label, oof_dict in [
+    ("C2 Warm-Cold (1 thuốc mới)", res_setB["oof_c2"]),
+    ("C3 Cold-Cold (2 thuốc mới)", res_setB["oof_c3"]),
+]:
+    for m, tau in [("LogisticRegression", tau_high_lr), ("GradientBoosting", tau_high_gb)]:
+        yt, yp, sv = oof_dict[m]
+        met = core.evaluate_binary_metrics(yt, yp, threshold=tau, severity_labels=sv)
+        blindfold_rows.append({
+            "slice": reg_label,
+            "system": f"Mức 2 ({m}, tau={tau:.2f})",
+            "n": int(met["n"]),
+            "recall": round(met["recall"], 3),
+            "precision": round(met["precision"], 3),
+            "f1": round(met["f1"], 3),
+            "major_recall": round(met["major_recall"], 3),
+        })
+
 blindfold_df = pd.DataFrame(blindfold_rows)
-print("=== SO SÁNH SEED-RULE BLINDFOLD: MỨC 1 VS MỨC 2 ===")
+print("=== SO SÁNH SEED-RULE BLINDFOLD & TỔNG QUÁT HÓA THUỐC MỚI (C1 / C2 / C3) ===")
 display(blindfold_df)
 
-# Biểu đồ trực quan trên 558 cặp ngoài luật
-plot_df = blindfold_df[blindfold_df["slice"] == "558 cặp ngoài luật"].set_index("system")[["recall", "precision", "f1", "major_recall"]]
-ax = plot_df.plot(kind="bar", figsize=(9.5, 4.2), colormap="Set2", edgecolor="#333", linewidth=0.6)
-ax.set_title("Hiệu năng trên 558 cặp NGOÀI KHO LUẬT: Mức 1 (Điểm mù 0%) vs Mức 2 (ML)")
+# Biểu đồ trực quan: Mức 1 (0% ngoài luật) vs Mức 2 GB trên C1 ngoài luật, C2 Warm-Cold & C3 Cold-Cold
+plot_rows = [
+    ("Mức 1 (3 luật)\\n558 cặp ngoài luật", blindfold_df.query("slice=='558 cặp ngoài luật (C1)' & system=='Mức 1 (SQL Rules)'").iloc[0]),
+    (f"Mức 2 LR (tau={tau_high_lr:.2f})\\n558 cặp ngoài luật (C1)", blindfold_df.query("slice=='558 cặp ngoài luật (C1)' & system.str.contains('Logistic')").iloc[0]),
+    (f"Mức 2 GB (tau={tau_high_gb:.2f})\\n558 cặp ngoài luật (C1)", blindfold_df.query("slice=='558 cặp ngoài luật (C1)' & system.str.contains('Gradient')").iloc[0]),
+    (f"Mức 2 GB (tau={tau_high_gb:.2f})\\nC2 Warm-Cold (1 thuốc mới)", blindfold_df.query("slice=='C2 Warm-Cold (1 thuốc mới)' & system.str.contains('Gradient')").iloc[0]),
+    (f"Mức 2 GB (tau={tau_high_gb:.2f})\\nC3 Cold-Cold (2 thuốc mới)", blindfold_df.query("slice=='C3 Cold-Cold (2 thuốc mới)' & system.str.contains('Gradient')").iloc[0]),
+]
+plot_df = pd.DataFrame({k: v[["recall", "precision", "f1", "major_recall"]] for k, v in plot_rows}).T.astype(float)
+ax = plot_df.plot(kind="bar", figsize=(11.2, 4.6), colormap="Set2", edgecolor="#333", linewidth=0.6)
+ax.set_title("Mức 1 (Điểm mù 0% ngoài luật) vs Mức 2 ML trên C1 ngoài luật & Thuốc hoàn toàn mới (C2, C3)")
 ax.set_ylabel("Điểm số (0–1)")
-ax.set_ylim(0, 1.08)
+ax.set_ylim(0, 1.10)
 ax.set_xticklabels(ax.get_xticklabels(), rotation=10, ha="right")
 ax.grid(axis="y", alpha=0.3)
 plt.tight_layout()
 plt.show()
 
-# 5.2 Intra-class Negative Control Check (dùng dự báo ngoài fold C1 để không bị lạc quan quá mức!)
+# 5.2 Kiểm thử các cặp đối chứng cùng nhóm (dùng dự báo ngoài fold C1 để tránh lạc quan in-sample)
 check_pairs = [
     ("warfarin", "ibuprofen", "Dương tính (Seed)"),
     ("warfarin", "naproxen", "Dương tính (Ngoài luật)"),
@@ -406,11 +509,12 @@ check_pairs = [
     ("simvastatin", "clarithromycin", "Dương tính (Seed)"),
     ("atorvastatin", "erythromycin", "Dương tính (Ngoài luật)"),
     ("omeprazole", "clopidogrel", "Dương tính PK CYP2C19"),
-    ("pantoprazole", "clopidogrel", "Lưu ý DDInter=Moderate"),
-    ("pravastatin", "azithromycin", "Đối chứng âm cùng nhóm Statin+Macrolide"),
-    ("paracetamol", "enalapril", "Đối chứng âm vs NSAID+ACEi"),
-    ("paracetamol", "ibuprofen", "Đối chứng âm giảm đau"),
-    ("cetirizine", "simvastatin", "Đối chứng âm ngoại trú"),
+    ("pantoprazole", "clopidogrel", "Lưu ý: DDInter=Moderate (lâm sàng thường chọn thay omeprazole)"),
+    ("enalapril", "lisinopril", "Lưu ý PU: Kép 2 ACEi có nguy cơ tăng K+ nhưng DDInter=Unknown"),
+    ("pravastatin", "azithromycin", "Chưa ghi nhận Major/Moderate (DDInter=Unknown, cùng nhóm Statin+Macrolide)"),
+    ("paracetamol", "enalapril", "Chưa ghi nhận Major/Moderate (DDInter=Unknown, vs NSAID+ACEi)"),
+    ("paracetamol", "ibuprofen", "Chưa ghi nhận Major/Moderate (DDInter=Unknown, giảm đau)"),
+    ("cetirizine", "simvastatin", "Chưa ghi nhận Major/Moderate (DDInter=Unknown, ngoại trú)"),
 ]
 
 ctrl_rows = []
@@ -435,9 +539,12 @@ pd.DataFrame(ctrl_rows)
         ),
         md(
             """
-## 6. Giải thích Mô hình (xAI)
+## 6. Giải thích Mô hình (xAI) & Lưu ý Đa cộng tuyến trên Cỡ mẫu 34 Thuốc
 - **Trong giáo trình:** Trọng số chuẩn hóa `coef_[0]` của `LogisticRegression` (Bài 2 CW4 tr. 44; Bài 3 CW13 tr. 59).
 - **Mở rộng ngoài giáo trình:** **SHAP `TreeExplainer`** cho `GradientBoostingClassifier` — giải thích cả mức toàn cục lẫn cục bộ (top-3 thuộc tính dược lý đẩy xác suất của từng cặp thuốc).
+- **Thận trọng khi diễn giải xAI (Đa cộng tuyến & Nhãn PU):**
+  1. **Đa cộng tuyến cao trong 123 đặc trưng Tập B trên 34 thuốc:** Vì `sum = max + min`, `abs_diff = max - min` và một số thuộc tính chỉ xuất hiện ở 1 hoạt chất, Tập B có **3 cột hằng số (= 0)** (`cyp3a4_inducer_min`, `cyp2c9_inducer_min`, `pd_both_lower_k`), nhiều cặp cột trùng giá trị 100% (hạng ma trận thực `62/123`), nên trọng số LR và giá trị SHAP bị chia nhỏ giữa các biến tương quan cao; ở cỡ mẫu 34 thuốc, một số biến chênh lệch như `cns_depression_risk_abs_diff` có thể đóng vai trò biến đại diện gián tiếp (proxy) cho các thuốc ít tương tác như `cetirizine` thay vì cơ chế sinh học trực tiếp.
+  2. **Hiện tượng đảo dấu `pk_cyp2c9_ind_sub` ở Logistic Regression:** Trọng số chuẩn hóa âm (~`-0.18`) là hệ quả của **nhãn Positive–Unlabeled** — `carbamazepine` là chất cảm ứng CYP2C9 duy nhất trong 34 thuốc, và 5/6 cặp cơ chất CYP2C9 + `carbamazepine` (`ibuprofen`, `naproxen`, `celecoxib`, `losartan`, `rosuvastatin`) mang nhãn `Unknown` (`has_ddi = 0`) trong DDInter, chỉ có `warfarin + carbamazepine` là `Moderate` (`1`).
             """
         ),
         code(
@@ -445,6 +552,19 @@ pd.DataFrame(ctrl_rows)
 lr_final = res_setB["final_models"]["LogisticRegression"]
 gb_final = res_setB["final_models"]["GradientBoosting"]
 X_full = features_df[core.FEATURE_SET_B_COLS].astype(float)
+X_setA = features_df[core.FEATURE_SET_A_COLS].astype(float)
+
+# Chẩn đoán nhanh đa cộng tuyến & nguyên nhân đảo dấu pk_cyp2c9_ind_sub
+const_cols = [c for c in core.FEATURE_SET_B_COLS if X_full[c].nunique() <= 1]
+rank_a = int(np.linalg.matrix_rank(X_setA.values))
+rank_b = int(np.linalg.matrix_rank(X_full.values))
+cyp2c9_ind_rows = features_df[features_df["pk_cyp2c9_ind_sub"] > 0]
+print(f"Cột hằng số (=0) trong Tập B ({len(const_cols)}): {const_cols}")
+print(f"Hạng ma trận đặc trưng: Tập A = {rank_a}/{X_setA.shape[1]} | Tập B = {rank_b}/{X_full.shape[1]}")
+print(
+    f"Kiểm chứng PU trên pk_cyp2c9_ind_sub > 0: chỉ {int(cyp2c9_ind_rows['has_ddi'].sum())}/{len(cyp2c9_ind_rows)} cặp có has_ddi=1 "
+    f"({cyp2c9_ind_rows['severity_label'].value_counts().to_dict()}) -> giải thích trọng số âm ở LR."
+)
 
 # 6.1 Top hệ số Logistic Regression (theo Lesson 2 CW4 / Lesson 3 CW13)
 coefs = pd.Series(lr_final.named_steps["clf"].coef_[0], index=core.FEATURE_SET_B_COLS)
@@ -493,15 +613,16 @@ def shap_explain_row(x_row: pd.DataFrame, top_k: int = 3):
     order = np.argsort(np.abs(vals))[::-1][:top_k]
     return [(core.FEATURE_SET_B_COLS[k], round(float(vals[k]), 3)) for k in order]
 
-print("Ví dụ giải thích SHAP cục bộ (top-3 yếu tố đẩy nguy cơ DDI):")
+print("Ví dụ giải thích SHAP cục bộ (hiển thị song song P_final in-sample và P_OOF C1):")
 for a, b in [("enalapril", "ibuprofen"), ("warfarin", "naproxen"), ("pravastatin", "azithromycin")]:
     mask = ((features_df["drug_name_1"] == a) & (features_df["drug_name_2"] == b)) | (
         (features_df["drug_name_1"] == b) & (features_df["drug_name_2"] == a)
     )
     i = features_df.index[mask][0]
     xr = X_full.iloc[[i]]
-    prob = float(gb_final.predict_proba(xr)[0, 1])
-    print(f"  {a} + {b}: P(DDI)={prob:.1%} | SHAP top-3: {shap_explain_row(xr)}")
+    prob_in = float(gb_final.predict_proba(xr)[0, 1])
+    prob_oof = float(res_setB["oof_c1"]["GradientBoosting"][i])
+    print(f"  {a} + {b}: P_final(in-sample)={prob_in:.1%} | P_OOF(C1)={prob_oof:.1%} | SHAP top-3: {shap_explain_row(xr)}")
             """
         ),
         md(
@@ -511,8 +632,10 @@ Mô phỏng đầy đủ luồng sản phẩm nghiên cứu trên 5 kịch bản
 1. Đơn mẫu **Classwork 10** (đã bỏ `metformin`): `["enalapril", "spironolactone", "ibuprofen"]`
 2. Cặp ngoài luật cùng nhóm với cặp hạt giống: `["warfarin", "naproxen"]`
 3. Cặp đảo ngược thứ tự + tên biệt dược: `["Advil", "Coumadin"]`
-4. Cặp đối chứng âm tính an toàn: `["pravastatin", "azithromycin"]`
+4. Cặp chưa ghi nhận Major/Moderate cùng nhóm: `["pravastatin", "azithromycin"]`
 5. Kịch bản **an toàn biên** có thuốc chưa có trong CSDL: `["warfarin", "thuoc_la_xyz"]` → trả về **`Unknown_Drug`**, tuyệt đối không báo "An toàn"!
+
+> **Minh bạch In-Sample vs OOF khi Demo:** Mô hình triển khai `active_model` (`gb_final`) được huấn luyện trên toàn bộ 561 cặp nên có độ khớp in-sample rất cao (`ROC-AUC ≈ 0.993`). Để tránh nhầm lẫn độ khớp trên tập huấn luyện với khả năng tổng quát hóa ngoài mẫu, với mọi cặp nằm trong tập 561 cặp, output dưới đây hiển thị **song song xác suất ngoài fold `P_OOF(C1)`** (và tầng cảnh báo OOF tương ứng) ngay bên cạnh `P_deploy(in-sample)`.
             """
         ),
         code(
@@ -523,13 +646,34 @@ active_tau_low = max(0.15, round(active_tau_high * 0.55, 2))
 active_explainer = shap_explain_row if best_model_name == "GradientBoosting" else None
 active_version = f"{best_model_name}_SetB_v1"
 
-print(f"Cấu hình Tầng 2 ML: {active_version} | tau_low={active_tau_low:.2f} | tau_high={active_tau_high:.2f}\\n")
+in_sample_probs = active_model.predict_proba(X_full)[:, 1]
+in_sample_auc = roc_auc_score(y_all, in_sample_probs)
+print(
+    f"Cấu hình Tầng 2 ML: {active_version} | tau_low={active_tau_low:.2f} | tau_high={active_tau_high:.2f} "
+    f"| (Lưu ý: in-sample ROC-AUC={in_sample_auc:.3f} trên 561 cặp train)\\n"
+)
+
+# Bảng tra cứu xác suất OOF C1 & nhãn DDInter để đối chiếu minh bạch khi demo
+oof_c1_lookup = {
+    frozenset({str(r["drug_name_1"]), str(r["drug_name_2"])}): (
+        float(res_setB["oof_c1"][best_model_name][idx]),
+        str(r["severity_label"]),
+    )
+    for idx, r in features_df.iterrows()
+}
+
+def _tier_label(prob: float, t_low: float, t_high: float) -> str:
+    if prob >= t_high:
+        return "TIER2_HIGH"
+    if prob >= t_low:
+        return "TIER3_MONITOR"
+    return "LOW_RISK"
 
 scenarios = [
     ("Kịch bản 1 — Đơn CW10 (bỏ metformin)", ["enalapril", "spironolactone", "ibuprofen"]),
     ("Kịch bản 2 — Cặp ngoài luật", ["warfarin", "naproxen"]),
     ("Kịch bản 3 — Đảo thứ tự + biệt dược", ["Advil", "Coumadin"]),
-    ("Kịch bản 4 — Đối chứng âm tính cùng nhóm", ["pravastatin", "azithromycin"]),
+    ("Kịch bản 4 — Chưa ghi nhận Major/Moderate cùng nhóm", ["pravastatin", "azithromycin"]),
     ("Kịch bản 5 — Thuốc ngoài CSDL (an toàn biên)", ["warfarin", "thuoc_la_xyz"]),
 ]
 
@@ -550,8 +694,14 @@ for title, don in scenarios:
     print(f"=== {title}: {don} ===")
     for r in out["results"]:
         p_txt = f"{r['ml_probability']:.1%}" if r["ml_probability"] is not None else "—"
+        oof_txt = ""
+        if r["resolved_layer"] == "Level2_ML" and r["pair"] is not None:
+            info = oof_c1_lookup.get(frozenset(r["pair"]))
+            if info is not None:
+                p_oof, sev_gt = info
+                oof_txt = f" | P_OOF(C1)={p_oof:.1%} ({_tier_label(p_oof, active_tau_low, active_tau_high)}, DDInter={sev_gt})"
         drv = f" | Top-3: {r['top_drivers']}" if r["top_drivers"] else ""
-        print(f"  [{r['resolved_layer']}] {r['input_pair']} -> {r['final_alert_level']} | P={p_txt}{drv}")
+        print(f"  [{r['resolved_layer']}] {r['input_pair']} -> {r['final_alert_level']} | P_in={p_txt}{oof_txt}{drv}")
         print(f"     -> {r['management_advice']}")
     all_logs.extend(out["audit_logs"])
     print()
@@ -579,7 +729,7 @@ else:
         md(
             """
 ## 8. Hàm Kiểm tra Nhanh Để Demo Khi Thuyết trình
-Khi giảng viên đọc bất kỳ đơn thuốc nào (2–5 hoạt chất, kể cả tên biệt dược như `Advil`, `Coumadin`, `Panadol` hoặc thuốc lạ), chỉ cần sửa danh sách `don_demo` và chạy lại cell dưới:
+Khi giảng viên đọc bất kỳ đơn thuốc nào (2–5 hoạt chất, kể cả tên biệt dược như `Advil`, `Coumadin`, `Panadol` hoặc thuốc lạ), chỉ cần sửa danh sách `don_demo` và chạy lại cell dưới. Hàm sẽ in **song song `P_in` (mô hình triển khai train 100%) và `P_OOF(C1)` (ngoài fold)** — lưu ý các cặp nhạy ngưỡng như `warfarin + omeprazole` hay `ibuprofen + omeprazole` có thể chênh lệch rõ giữa xác suất in-sample và OOF:
             """
         ),
         code(
@@ -600,8 +750,14 @@ def kiem_tra_nhanh(don_thuoc):
     print(f"Đơn thuốc: {don_thuoc}")
     for r in out["results"]:
         p_txt = f"{r['ml_probability']:.1%}" if r["ml_probability"] is not None else "—"
+        oof_txt = ""
+        if r["resolved_layer"] == "Level2_ML" and r["pair"] is not None:
+            info = oof_c1_lookup.get(frozenset(r["pair"]))
+            if info is not None:
+                p_oof, sev_gt = info
+                oof_txt = f" | P_OOF(C1)={p_oof:.1%} ({_tier_label(p_oof, active_tau_low, active_tau_high)}, DDInter={sev_gt})"
         drv = f" | Top-3: {r['top_drivers']}" if r["top_drivers"] else ""
-        print(f"  [{r['resolved_layer']}] {r['input_pair']} -> {r['final_alert_level']} | P={p_txt}{drv}")
+        print(f"  [{r['resolved_layer']}] {r['input_pair']} -> {r['final_alert_level']} | P_in={p_txt}{oof_txt}{drv}")
         print(f"     -> {r['management_advice']}")
     if ds["engine"] is not None:
         core.save_audit_logs_to_sql(out["audit_logs"], ds["engine"])
@@ -617,11 +773,15 @@ kiem_tra_nhanh(["warfarin", "ibuprofen", "omeprazole"])
 
 
 def main() -> None:
-    NB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description="Generate DDI_Hybrid_CDSS_Colab.ipynb.")
+    parser.add_argument("--output", type=Path, default=DEFAULT_NB_PATH)
+    args = parser.parse_args()
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     nb = build_notebook()
     nbf.validate(nb)
-    nbf.write(nb, NB_PATH)
-    print(f"Notebook written & validated: {NB_PATH} ({len(nb.cells)} cells)")
+    nbf.write(nb, args.output)
+    print(f"Notebook written & validated: {args.output} ({len(nb.cells)} cells)")
 
 
 if __name__ == "__main__":

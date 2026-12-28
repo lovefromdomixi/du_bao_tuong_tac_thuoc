@@ -33,14 +33,15 @@ UNION ALL
 SELECT 'ibuprofen+warfarin', pair_id, drug_name_1, drug_name_2, bleeding_risk_score_sum, pk_cyp2c9_inh_sub, has_ddi
 FROM dbo.fn_GetPairFeatures(N'ibuprofen', N'warfarin');
 
--- 5. Alias normalization test (Acetaminophen == paracetamol, Coumadin == warfarin)
+-- 5. Alias normalization test (Coumadin == warfarin, Advil == ibuprofen)
 SELECT pair_id, drug_name_1, drug_name_2, severity_label, has_ddi
 FROM dbo.fn_GetPairFeatures(N'Coumadin', N'Advil');
 
 -- 6. Level 1 deterministic stored procedure tests + Audit Log check
-EXEC dbo.usp_CheckDDI_Level1 @nameA = N'ibuprofen', @nameB = N'warfarin';       -- Seed rule (Major)
+EXEC dbo.usp_CheckDDI_Level1 @nameA = N'ibuprofen', @nameB = N'warfarin';       -- Seed rule (TIER1_MAJOR)
 EXEC dbo.usp_CheckDDI_Level1 @nameA = N'enalapril', @nameB = N'ibuprofen';      -- Blind spot (NOT_IN_RULES)
 EXEC dbo.usp_CheckDDI_Level1 @nameA = N'warfarin',  @nameB = N'thuoc_la_xyz';   -- Safe unknown handling (UNKNOWN_DRUG)
+EXEC dbo.usp_CheckDDI_Level1 @nameA = NULL,         @nameB = N'warfarin';       -- NULL-safe handling (UNKNOWN_DRUG, no Msg 515)
 
 SELECT TOP 10 log_id, input_drug_a, input_drug_b, resolved_layer, final_alert_level, queried_at
 FROM dbo.InteractionLogs

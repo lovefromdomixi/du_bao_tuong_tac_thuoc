@@ -31,6 +31,18 @@ def dataset():
     return core.load_ddi_dataset(source="snapshot", data_dir=DATA_DIR)
 
 
+@pytest.fixture(scope="module")
+def trained_models(dataset):
+    return core.train_and_compare_models(
+        dataset["features_df"],
+        feature_cols=core.FEATURE_SET_B_COLS,
+        n_splits=5,
+        random_state=42,
+        tune_gb=False,
+        tune_lr=True,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. Strict Scope Boundary Tests (NO metformin / NO eGFR parameter)
 # ---------------------------------------------------------------------------
@@ -69,6 +81,10 @@ def test_dataset_dimensions_and_canonical_order(dataset):
     assert pairs[["drug_id_1", "drug_id_2"]].drop_duplicates().shape[0] == 561
     assert pairs["has_ddi"].isin([0, 1]).all()
     assert drugs.isna().sum().sum() == 0
+    assert pairs["severity_label"].isna().sum() == 0
+    assert int((pairs["severity_label"] == "None").sum()) == 24
+    assert int((dataset["features_df"]["severity_label"] == "None").sum()) == 24
+    assert pairs["severity_label"].isin({"Major", "Moderate", "Minor", "Unknown", "None"}).all()
     assert pairs["reference_source"].str.len().min() > 0
 
 
@@ -205,16 +221,9 @@ def test_vertex_level_drug_kfold_no_drug_leakage(dataset):
 # ---------------------------------------------------------------------------
 # 6. ML Symmetry, Hybrid CDSS & Unknown_Drug Safety Tests
 # ---------------------------------------------------------------------------
-def test_ml_prediction_symmetry_and_hybrid_unknown_drug(dataset):
-    res = core.train_and_compare_models(
-        dataset["features_df"],
-        feature_cols=core.FEATURE_SET_B_COLS,
-        n_splits=5,
-        random_state=42,
-        tune_gb=False,
-    )
-    lr_model = res["final_models"]["LogisticRegression"]
-    gb_model = res["final_models"]["GradientBoosting"]
+def test_ml_prediction_symmetry_and_hybrid_unknown_drug(dataset, trained_models):
+    lr_model = trained_models["final_models"]["LogisticRegression"]
+    gb_model = trained_models["final_models"]["GradientBoosting"]
     drugs = dataset["drugs"].set_index("generic_name")
 
     for a, b in [("enalapril", "ibuprofen"), ("warfarin", "naproxen"), ("pravastatin", "azithromycin")]:
@@ -239,6 +248,12 @@ def test_ml_prediction_symmetry_and_hybrid_unknown_drug(dataset):
     assert "Level2_ML" in layers
     assert "Unknown_Drug" in layers
     assert len(hybrid_out["audit_logs"]) == len(hybrid_out["results"])
+    for res_row, log_row in zip(hybrid_out["results"], hybrid_out["audit_logs"]):
+        assert res_row["final_alert_level"] == log_row["final_alert_level"]
+        if res_row["resolved_layer"] == "Level2_ML":
+            assert res_row["final_alert_level"] in {"TIER2_HIGH", "TIER3_MONITOR", "LOW_RISK"}
+        elif res_row["resolved_layer"] == "Level1_Rule":
+            assert res_row["final_alert_level"].startswith("TIER1_")
     assert "không thay thế" in hybrid_out["disclaimer"].lower()
 
 
@@ -294,21 +309,13 @@ def test_codespaces_config_and_tsql_batch_splitter():
             assert not re.match(r"(?im)^\s*GO\s*$", b)
 
 
-def test_audit_log_datetime_format_sql_compatible(dataset):
-    res = core.train_and_compare_models(
-        dataset["features_df"],
-        feature_cols=core.FEATURE_SET_B_COLS,
-        n_splits=5,
-        random_state=42,
-        tune_gb=False,
-        tune_lr=False,
-    )
+def test_audit_log_datetime_format_sql_compatible(dataset, trained_models):
     out = core.kiem_tra_ddi_hybrid(
         ["warfarin", "ibuprofen", "thuoc_la_xyz"],
         dataset["rules"],
         dataset["drugs"],
         dataset["aliases"],
-        model=res["final_models"]["LogisticRegression"],
+        model=trained_models["final_models"]["LogisticRegression"],
         feature_cols=core.FEATURE_SET_B_COLS,
     )
     assert len(out["audit_logs"]) == 3
@@ -317,3 +324,141 @@ def test_audit_log_datetime_format_sql_compatible(dataset):
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", ts), (
             f"Timestamp {ts!r} not SQL DATETIME2-safe"
         )
+
+
+# ---------------------------------------------------------------------------
+# 9. QC Regression & Edge-Case Tests (Non-RangeIndex, Threshold, Kill Switch, Dedup, GB xAI)
+# ---------------------------------------------------------------------------
+def test_c2_c3_training_handles_non_range_index_dataframe(dataset):
+    sliced_df = dataset["features_df"].iloc[10:].copy()
+    assert sliced_df.index[0] == 10
+
+    res = core.train_and_compare_models(
+        sliced_df,
+        drugs_df=dataset["drugs"],
+        feature_cols=core.FEATURE_SET_B_COLS,
+        n_splits=5,
+        random_state=42,
+        tune_gb=False,
+        tune_lr=False,
+    )
+    regimes = set(res["summary"]["regime"])
+    assert {"C1_Pair_CV", "C2_WarmCold", "C3_ColdCold"}.issubset(regimes)
+    assert len(res["oof_c1"]["LogisticRegression"]) == len(sliced_df)
+    assert len(res["oof_c2"]["LogisticRegression"][0]) > 0
+
+
+def test_select_threshold_for_recall_normal_and_fallback(dataset, trained_models):
+    y_true = dataset["features_df"]["has_ddi"].astype(int).values
+    y_prob_lr = trained_models["oof_c1"]["LogisticRegression"]
+
+    # Normal attainable target
+    t_85 = core.select_threshold_for_recall(y_true, y_prob_lr, min_recall=0.85)
+    assert (y_prob_lr >= t_85)[y_true == 1].mean() >= 0.85
+
+    # Unattainable min_recall on LR OOF -> must fall back to max-recall threshold (not 0.50!)
+    t_99 = core.select_threshold_for_recall(y_true, y_prob_lr, min_recall=0.99)
+    assert t_99 < 0.20
+    rec_at_t99 = (y_prob_lr >= t_99)[y_true == 1].mean()
+    rec_at_005 = (y_prob_lr >= 0.05)[y_true == 1].mean()
+    assert abs(rec_at_t99 - rec_at_005) < 1e-12
+
+    # All probabilities below minimum grid value (0.05) -> returns 0.05
+    t_tiny = core.select_threshold_for_recall([1, 1, 0, 0], [0.01, 0.02, 0.0, 0.0], min_recall=0.85)
+    assert abs(t_tiny - 0.05) < 1e-12
+
+
+def test_kill_switch_logs_all_pairs_and_updates_advice(dataset):
+    out = core.kiem_tra_ddi_hybrid(
+        ["warfarin", "ibuprofen", "enalapril", "thuoc_la_xyz"],
+        dataset["rules"],
+        dataset["drugs"],
+        dataset["aliases"],
+        model=None,
+        ml_enabled=False,
+    )
+    assert len(out["results"]) == 6
+    assert len(out["audit_logs"]) == 6
+
+    disabled_res = [r for r in out["results"] if r["resolved_layer"] == "ML_Disabled_Fallback"]
+    disabled_logs = [l for l in out["audit_logs"] if l["resolved_layer"] == "ML_Disabled_Fallback"]
+    assert len(disabled_res) == 2
+    assert len(disabled_logs) == 2
+    for r, l in zip(disabled_res, disabled_logs):
+        assert r["final_alert_level"] == "ML_DISABLED"
+        assert l["final_alert_level"] == "ML_DISABLED"
+        assert r["ml_probability"] is None
+        assert "chuyển sang tầng 2 ml" not in r["management_advice"].lower()
+        assert "kill switch" in r["management_advice"].lower()
+
+
+def test_dedup_aliases_self_pairs_and_input_validation(dataset, trained_models):
+    lr_model = trained_models["final_models"]["LogisticRegression"]
+
+    # Empty, 1-drug, known self-pairs, alias self-pairs, unknown self-pairs -> []
+    for don in ([], ["warfarin"], ["thuoc_la"], ["warfarin", "warfarin"], ["warfarin", "Coumadin"], ["thuoc_la", "  THUOC_LA "]):
+        assert core.kiem_tra_ddi_level1(don, dataset["rules"], dataset["drugs"], dataset["aliases"]) == []
+        hyb = core.kiem_tra_ddi_hybrid(don, dataset["rules"], dataset["drugs"], dataset["aliases"], model=lr_model)
+        assert hyb["results"] == [] and hyb["audit_logs"] == []
+
+    # Duplicate drug via alias + 3rd drug -> only 1 alert & 1 audit log
+    don_dup = ["warfarin", "Coumadin", "ibuprofen"]
+    l1 = core.kiem_tra_ddi_level1(don_dup, dataset["rules"], dataset["drugs"], dataset["aliases"])
+    assert len(l1) == 1
+    assert l1[0]["pair"] == ("ibuprofen", "warfarin")
+
+    hyb_dup = core.kiem_tra_ddi_hybrid(don_dup, dataset["rules"], dataset["drugs"], dataset["aliases"], model=lr_model)
+    assert len(hyb_dup["results"]) == 1
+    assert len(hyb_dup["audit_logs"]) == 1
+    assert hyb_dup["results"][0]["final_alert_level"] == "TIER1_MAJOR"
+    assert hyb_dup["audit_logs"][0]["final_alert_level"] == "TIER1_MAJOR"
+
+    # Generic name takes precedence over colliding alias
+    colliding_aliases = pd.DataFrame([{"alias_name": "warfarin", "drug_id": 5}])
+    res_priority = core.kiem_tra_ddi_level1(
+        ["warfarin", "ibuprofen"], dataset["rules"], dataset["drugs"], colliding_aliases
+    )
+    assert len(res_priority) == 1
+    assert res_priority[0]["pair"] == ("ibuprofen", "warfarin")
+
+    # Reject bare str/bytes and invalid thresholds
+    with pytest.raises(TypeError):
+        core.kiem_tra_ddi_level1("warfarin", dataset["rules"], dataset["drugs"], dataset["aliases"])
+    with pytest.raises(TypeError):
+        core.kiem_tra_ddi_hybrid("warfarin", dataset["rules"], dataset["drugs"], dataset["aliases"], model=lr_model)
+    for bad_low, bad_high in [(0.8, 0.2), (-0.1, 0.5), (0.2, 1.2)]:
+        with pytest.raises(ValueError):
+            core.kiem_tra_ddi_hybrid(
+                ["enalapril", "ibuprofen"],
+                dataset["rules"],
+                dataset["drugs"],
+                dataset["aliases"],
+                model=lr_model,
+                tau_low=bad_low,
+                tau_high=bad_high,
+            )
+
+
+def test_gb_hybrid_global_importance_fallback(dataset, trained_models):
+    import json
+
+    gb_model = trained_models["final_models"]["GradientBoosting"]
+    out = core.kiem_tra_ddi_hybrid(
+        ["enalapril", "ibuprofen"],
+        dataset["rules"],
+        dataset["drugs"],
+        dataset["aliases"],
+        model=gb_model,
+        feature_cols=core.FEATURE_SET_B_COLS,
+        model_version="GB_SetB_test",
+    )
+    assert len(out["results"]) == 1
+    row = out["results"][0]
+    assert row["resolved_layer"] == "Level2_ML"
+    assert row["final_alert_level"] in {"TIER2_HIGH", "TIER3_MONITOR", "LOW_RISK"}
+    assert len(row["top_drivers"]) == 3
+    assert "global importance" in (row["explanation_note"] or "").lower()
+    assert "global importance" in row["clinical_effect"].lower()
+    payload = json.loads(out["audit_logs"][0]["explanation_json"])
+    assert len(payload["top_drivers"]) == 3
+    assert "global importance" in payload["note"].lower()

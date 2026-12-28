@@ -7,6 +7,7 @@ Strict scope boundary:
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import json
 import os
@@ -32,6 +33,13 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+_LR_SUPPORTS_ALPHA: bool = (
+    "alpha" in inspect.signature(LogisticRegression.__init__).parameters
+)
+_GB_GLOBAL_IMPORTANCE_NOTE = (
+    "[global importance - truyền explainer_fn để xem SHAP cục bộ]"
+)
 
 # ---------------------------------------------------------------------------
 # Feature Schema (100% Parity with sql/03_views_procs.sql::vw_DDI_Pair_Features)
@@ -238,12 +246,14 @@ def load_ddi_dataset(
     """
     if source == "snapshot":
         root = Path(data_dir) if data_dir else Path(__file__).resolve().parent.parent / "data"
+        # Preserve literal 'None' in severity_label (matches SQL VARCHAR); only empty strings become NaN
+        csv_kw: Dict[str, Any] = {"keep_default_na": False, "na_values": [""]}
         return {
-            "drugs": pd.read_csv(root / "drugs_catalog.csv"),
-            "aliases": pd.read_csv(root / "drug_aliases.csv"),
-            "rules": pd.read_csv(root / "drug_rules_ddi.csv"),
-            "pairs": pd.read_csv(root / "ddi_labeled_pairs.csv"),
-            "features_df": pd.read_csv(root / "vw_ddi_pair_features_snapshot.csv"),
+            "drugs": pd.read_csv(root / "drugs_catalog.csv", **csv_kw),
+            "aliases": pd.read_csv(root / "drug_aliases.csv", **csv_kw),
+            "rules": pd.read_csv(root / "drug_rules_ddi.csv", **csv_kw),
+            "pairs": pd.read_csv(root / "ddi_labeled_pairs.csv", **csv_kw),
+            "features_df": pd.read_csv(root / "vw_ddi_pair_features_snapshot.csv", **csv_kw),
             "source": "snapshot",
             "engine": None,
         }
@@ -330,7 +340,8 @@ def _build_name_resolver(
         for _, row in aliases_df.iterrows():
             alias = str(row["alias_name"]).strip().lower()
             did = int(row["drug_id"])
-            if did in id_to_name:
+            # Generic name takes priority over alias (matches SQL COALESCE(Drugs, DrugAliases))
+            if did in id_to_name and alias not in resolver:
                 resolver[alias] = (did, id_to_name[did])
     return resolver
 
@@ -342,6 +353,9 @@ def kiem_tra_ddi_level1(
     aliases_df: Optional[pd.DataFrame] = None,
 ) -> List[Dict[str, Any]]:
     """Order-independent Level 1 DDI rule checker using frozenset (NO egfr parameter)."""
+    if isinstance(don, (str, bytes)):
+        raise TypeError("don must be a sequence of drug names (e.g. list[str]), not str/bytes.")
+
     resolver = _build_name_resolver(drugs_df, aliases_df)
     rule_map: Dict[frozenset[int], Mapping[str, Any]] = {}
     for _, r in rules_df.iterrows():
@@ -349,10 +363,23 @@ def kiem_tra_ddi_level1(
             continue
         rule_map[frozenset({int(r["drug_id_1"]), int(r["drug_id_2"])})] = r
 
+    seen_pairs: set[frozenset[Tuple[str, Any]]] = set()
     results: List[Dict[str, Any]] = []
     for raw_a, raw_b in itertools.combinations(don, 2):
-        res_a = resolver.get(str(raw_a).strip().lower())
-        res_b = resolver.get(str(raw_b).strip().lower())
+        norm_a = "" if raw_a is None else str(raw_a).strip().lower()
+        norm_b = "" if raw_b is None else str(raw_b).strip().lower()
+        res_a = resolver.get(norm_a) if norm_a else None
+        res_b = resolver.get(norm_b) if norm_b else None
+
+        tok_a: Tuple[str, Any] = ("id", res_a[0]) if res_a is not None else ("unk", norm_a)
+        tok_b: Tuple[str, Any] = ("id", res_b[0]) if res_b is not None else ("unk", norm_b)
+        if tok_a == tok_b:
+            continue
+        pair_key = frozenset((tok_a, tok_b))
+        if pair_key in seen_pairs:
+            continue
+        seen_pairs.add(pair_key)
+
         if res_a is None or res_b is None:
             results.append(
                 {
@@ -370,8 +397,6 @@ def kiem_tra_ddi_level1(
 
         id_a, name_a = res_a
         id_b, name_b = res_b
-        if id_a == id_b:
-            continue
         canon_pair = tuple(sorted((name_a, name_b)))
         key = frozenset({id_a, id_b})
         if key in rule_map:
@@ -415,7 +440,7 @@ def vertex_level_drug_kfold(
 ) -> List[Dict[str, Any]]:
     """5-fold vertex-level split over drugs (zero drug overlap between train and held-out).
 
-    Produces:
+    Produces index labels matching ``pairs_df.index`` (use with ``.loc``):
       - train_idx: pairs where BOTH drugs are NOT in held_out_drugs
       - c2_idx   : Warm-Cold pairs where EXACTLY ONE drug is in held_out_drugs
       - c3_idx   : Cold-Cold pairs where BOTH drugs are in held_out_drugs
@@ -514,31 +539,66 @@ def net_benefit(y_true: Sequence[int], y_prob: Sequence[float], pt: float) -> fl
 def select_threshold_for_recall(
     y_true: Sequence[int], y_prob: Sequence[float], min_recall: float = 0.85
 ) -> float:
-    """Select highest threshold achieving Recall >= min_recall (minimizes Alert Fatigue)."""
+    """Select threshold in [0.05, 0.90] maximizing precision (ties broken by higher threshold)
+    subject to Recall >= min_recall (minimizes Alert Fatigue).
+
+    If no threshold in the grid achieves min_recall, falls back to the threshold achieving
+    the highest Recall (ties broken by highest precision, then highest threshold; or 0.05
+    if maximum Recall across the grid is 0).
+    """
     yt = np.asarray(y_true, dtype=int)
     yp = np.asarray(y_prob, dtype=float)
-    best_t = 0.5
+    grid = np.linspace(0.05, 0.90, 86)
+
+    best_t: Optional[float] = None
     best_prec = -1.0
-    for t in np.linspace(0.05, 0.90, 86):
-        pred = (yp >= t).astype(int)
-        rec = recall_score(yt, pred, zero_division=0)
-        prec = precision_score(yt, pred, zero_division=0)
-        if rec >= min_recall and (prec > best_prec or (prec == best_prec and t > best_t)):
+
+    fallback_t = float(grid[0])
+    fallback_key = (-1.0, -1.0, -1.0)  # (recall, precision, threshold)
+    max_rec_seen = 0.0
+
+    for t in grid:
+        tf = float(t)
+        pred = (yp >= tf).astype(int)
+        rec = float(recall_score(yt, pred, zero_division=0))
+        prec = float(precision_score(yt, pred, zero_division=0))
+
+        if rec > max_rec_seen:
+            max_rec_seen = rec
+        key = (rec, prec, tf)
+        if key > fallback_key:
+            fallback_key = key
+            fallback_t = tf
+
+        if rec >= min_recall and (prec > best_prec or (prec == best_prec and tf > (best_t or -1.0))):
             best_prec = prec
-            best_t = float(t)
-    return best_t
+            best_t = tf
+
+    if best_t is not None:
+        return best_t
+    return fallback_t if max_rec_seen > 0.0 else float(grid[0])
 
 
 # ---------------------------------------------------------------------------
 # 5. Model Builders & Comparison Harness (Lesson 2 CW6 Upgraded)
 # ---------------------------------------------------------------------------
 def build_lr_pipeline(C: float = 1.0) -> Pipeline:
-    """Logistic Regression Pipeline (prevents scaling/imputation leakage)."""
+    """Logistic Regression Pipeline (prevents scaling/imputation leakage).
+
+    Compatible with scikit-learn 1.4-1.9 (``C``) and 1.10+ (``alpha = 1/C``).
+    """
+    if C <= 0:
+        raise ValueError(f"C must be positive, got {C}")
+    lr_kwargs: Dict[str, Any] = {"max_iter": 1000, "random_state": 0}
+    if _LR_SUPPORTS_ALPHA:
+        lr_kwargs["alpha"] = 1.0 / float(C)
+    else:
+        lr_kwargs["C"] = float(C)
     return Pipeline(
         [
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("clf", LogisticRegression(C=C, max_iter=1000, random_state=0)),
+            ("clf", LogisticRegression(**lr_kwargs)),
         ]
     )
 
@@ -604,9 +664,15 @@ def _fit_maybe_tuned_lr(
         pipe.fit(X_train, y_train)
         return pipe
     inner_cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=random_state)
+    c_grid = [0.05, 0.1, 0.3, 1.0, 3.0, 10.0]
+    param_grid = (
+        {"clf__alpha": [1.0 / c for c in c_grid]}
+        if _LR_SUPPORTS_ALPHA
+        else {"clf__C": c_grid}
+    )
     gs = GridSearchCV(
         build_lr_pipeline(),
-        param_grid={"clf__C": [0.05, 0.1, 0.3, 1.0, 3.0, 10.0]},
+        param_grid=param_grid,
         scoring="average_precision",
         cv=inner_cv,
         n_jobs=1,
@@ -626,13 +692,16 @@ def train_and_compare_models(
     threshold: float = 0.5,
 ) -> Dict[str, Any]:
     """Compare LogisticRegression vs GradientBoosting (CW6 baseline + tuned) on C1 (and C2/C3)."""
-    X = features_df[list(feature_cols)].astype(float)
-    y = features_df["has_ddi"].astype(int).values
-    sev = features_df["severity_label"].astype(str).values
+    work_df = features_df if features_df.index.is_unique else features_df.reset_index(drop=True)
+    X = work_df[list(feature_cols)].astype(float)
+    y_ser = work_df["has_ddi"].astype(int)
+    sev_ser = work_df["severity_label"].astype(str)
+    y = y_ser.values
+    sev = sev_ser.values
 
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
     model_names = ["LogisticRegression", "GradientBoosting"]
-    oof_c1: Dict[str, np.ndarray] = {m: np.zeros(len(features_df)) for m in model_names}
+    oof_c1: Dict[str, np.ndarray] = {m: np.zeros(len(work_df)) for m in model_names}
 
     for tr_idx, te_idx in skf.split(X, y):
         Xtr, ytr = X.iloc[tr_idx], y[tr_idx]
@@ -653,13 +722,13 @@ def train_and_compare_models(
     oof_c2: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     oof_c3: Dict[str, Tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     if drugs_df is not None:
-        folds = vertex_level_drug_kfold(features_df, drugs_df, n_splits=n_splits, random_state=random_state)
+        folds = vertex_level_drug_kfold(work_df, drugs_df, n_splits=n_splits, random_state=random_state)
         for m in model_names:
             c2_y, c2_p, c2_s = [], [], []
             c3_y, c3_p, c3_s = [], [], []
             for fold in folds:
                 tr_idx = fold["train_idx"]
-                Xtr, ytr = X.iloc[tr_idx], y[tr_idx]
+                Xtr, ytr = X.loc[tr_idx], y_ser.loc[tr_idx].values
                 if m == "LogisticRegression":
                     clf = _fit_maybe_tuned_lr(Xtr, ytr, tune_lr=tune_lr, random_state=random_state)
                 else:
@@ -667,14 +736,14 @@ def train_and_compare_models(
 
                 if len(fold["c2_idx"]) > 0:
                     c2_idx = fold["c2_idx"]
-                    c2_y.extend(y[c2_idx])
-                    c2_p.extend(clf.predict_proba(X.iloc[c2_idx])[:, 1])
-                    c2_s.extend(sev[c2_idx])
+                    c2_y.extend(y_ser.loc[c2_idx].values)
+                    c2_p.extend(clf.predict_proba(X.loc[c2_idx])[:, 1])
+                    c2_s.extend(sev_ser.loc[c2_idx].values)
                 if len(fold["c3_idx"]) > 0:
                     c3_idx = fold["c3_idx"]
-                    c3_y.extend(y[c3_idx])
-                    c3_p.extend(clf.predict_proba(X.iloc[c3_idx])[:, 1])
-                    c3_s.extend(sev[c3_idx])
+                    c3_y.extend(y_ser.loc[c3_idx].values)
+                    c3_p.extend(clf.predict_proba(X.loc[c3_idx])[:, 1])
+                    c3_s.extend(sev_ser.loc[c3_idx].values)
 
             oof_c2[m] = (np.array(c2_y), np.array(c2_p), np.array(c2_s))
             oof_c3[m] = (np.array(c3_y), np.array(c3_p), np.array(c3_s))
@@ -718,7 +787,19 @@ def _top_linear_drivers(
             z = model.named_steps["scaler"].transform(model.named_steps["imputer"].transform(x_row))[0]
             contrib = z * clf.coef_[0]
             idx = np.argsort(np.abs(contrib))[::-1][:top_k]
-            return [(x_row.columns[i], round(float(contrib[i]), 3)) for i in idx]
+            return [(str(x_row.columns[i]), round(float(contrib[i]), 3)) for i in idx]
+    return []
+
+
+def _top_tree_importance_drivers(
+    model: Pipeline, x_row: pd.DataFrame, top_k: int = 3
+) -> List[Tuple[str, float]]:
+    if "clf" in model.named_steps:
+        clf = model.named_steps["clf"]
+        if hasattr(clf, "feature_importances_"):
+            imp = np.asarray(clf.feature_importances_, dtype=float)
+            idx = np.argsort(imp)[::-1][:top_k]
+            return [(str(x_row.columns[i]), round(float(imp[i]), 4)) for i in idx]
     return []
 
 
@@ -727,7 +808,7 @@ def kiem_tra_ddi_hybrid(
     rules_df: pd.DataFrame,
     drugs_df: pd.DataFrame,
     aliases_df: Optional[pd.DataFrame],
-    model: Pipeline,
+    model: Optional[Pipeline],
     feature_cols: Sequence[str] = FEATURE_SET_B_COLS,
     model_version: str = "LR_SetB_v1",
     tau_low: float = 0.25,
@@ -739,6 +820,16 @@ def kiem_tra_ddi_hybrid(
 
     Supports kill switch via ml_enabled=False (Lesson 3, p. 43).
     """
+    if isinstance(don, (str, bytes)):
+        raise TypeError("don must be a sequence of drug names (e.g. list[str]), not str/bytes.")
+    if not (0.0 <= tau_low <= tau_high <= 1.0):
+        raise ValueError(
+            f"Invalid thresholds: expected 0.0 <= tau_low <= tau_high <= 1.0, "
+            f"got tau_low={tau_low}, tau_high={tau_high}."
+        )
+    if ml_enabled and model is None:
+        raise ValueError("model is required when ml_enabled=True.")
+
     session_id = str(uuid.uuid4())
     resolver = _build_name_resolver(drugs_df, aliases_df)
     by_id = {int(r["drug_id"]): r for _, r in drugs_df.iterrows()}
@@ -750,14 +841,17 @@ def kiem_tra_ddi_hybrid(
 
     for rec in level1_all:
         raw_a, raw_b = rec["input_pair"]
+        log_a = "<NULL>" if raw_a is None else str(raw_a)
+        log_b = "<NULL>" if raw_b is None else str(raw_b)
+
         if rec["resolved_layer"] == "Unknown_Drug":
-            out = {**rec, "ml_probability": None, "top_drivers": []}
+            out = {**rec, "ml_probability": None, "top_drivers": [], "explanation_note": None}
             results.append(out)
             audit_logs.append(
                 {
                     "session_id": session_id,
-                    "input_drug_a": raw_a,
-                    "input_drug_b": raw_b,
+                    "input_drug_a": log_a,
+                    "input_drug_b": log_b,
                     "drug_id_1": None,
                     "drug_id_2": None,
                     "resolved_layer": "Unknown_Drug",
@@ -776,21 +870,28 @@ def kiem_tra_ddi_hybrid(
         id1, id2 = (id_a, id_b) if id_a < id_b else (id_b, id_a)
 
         if rec["rule_id"] is not None:
-            # Tier 1 confirmed clinical alert (deterministic)
-            out = {**rec, "ml_probability": None, "top_drivers": []}
+            # Tier 1 confirmed clinical alert (deterministic; matches SQL InteractionLogs)
+            tier1_alert = f"TIER1_{rec['final_alert_level'].upper()}"
+            out = {
+                **rec,
+                "final_alert_level": tier1_alert,
+                "ml_probability": None,
+                "top_drivers": [],
+                "explanation_note": None,
+            }
             results.append(out)
             audit_logs.append(
                 {
                     "session_id": session_id,
-                    "input_drug_a": raw_a,
-                    "input_drug_b": raw_b,
+                    "input_drug_a": log_a,
+                    "input_drug_b": log_b,
                     "drug_id_1": id1,
                     "drug_id_2": id2,
                     "resolved_layer": "Level1_Rule",
                     "rule_id": rec["rule_id"],
                     "ml_model_version": None,
                     "ml_probability": None,
-                    "final_alert_level": f"TIER1_{rec['final_alert_level'].upper()}",
+                    "final_alert_level": tier1_alert,
                     "explanation_json": json.dumps(
                         {"effect": rec["clinical_effect"], "source": rec["evidence_source"]},
                         ensure_ascii=False,
@@ -802,33 +903,71 @@ def kiem_tra_ddi_hybrid(
 
         # Not in deterministic rules -> Layer 2 ML Fallback (unless kill switch disabled)
         if not ml_enabled:
+            ks_effect = "Chưa có luật DDI xác định cho cặp thuốc này; Tầng 2 ML đang tạm tắt."
+            ks_advice = (
+                "Tầng 2 ML đang tắt (kill switch). "
+                "Cần dược sĩ/bác sĩ tra cứu Dược thư/Drugs.com thủ công."
+            )
             out = {
                 **rec,
+                "resolved_layer": "ML_Disabled_Fallback",
                 "ml_probability": None,
-                "final_alert_level": "ML_DISABLED_BY_KILL_SWITCH",
+                "final_alert_level": "ML_DISABLED",
+                "clinical_effect": ks_effect,
+                "management_advice": ks_advice,
                 "top_drivers": [],
+                "explanation_note": None,
             }
             results.append(out)
+            audit_logs.append(
+                {
+                    "session_id": session_id,
+                    "input_drug_a": log_a,
+                    "input_drug_b": log_b,
+                    "drug_id_1": id1,
+                    "drug_id_2": id2,
+                    "resolved_layer": "ML_Disabled_Fallback",
+                    "rule_id": None,
+                    "ml_model_version": None,
+                    "ml_probability": None,
+                    "final_alert_level": "ML_DISABLED",
+                    "explanation_json": json.dumps(
+                        {"reason": "ML layer disabled via kill switch (ml_enabled=False)"},
+                        ensure_ascii=False,
+                    ),
+                    "queried_at": now_iso,
+                }
+            )
             continue
 
+        assert model is not None
         feats = compute_pair_features(by_id[id1], by_id[id2])
         x_row = pd.DataFrame([{c: feats[c] for c in feature_cols}], dtype=float)
         prob = float(model.predict_proba(x_row)[0, 1])
 
+        driver_note: Optional[str] = None
         if explainer_fn is not None:
             drivers = explainer_fn(x_row)
         else:
             drivers = _top_linear_drivers(model, x_row, top_k=3)
+            if not drivers:
+                drivers = _top_tree_importance_drivers(model, x_row, top_k=3)
+                if drivers:
+                    driver_note = _GB_GLOBAL_IMPORTANCE_NOTE
 
         if prob >= tau_high:
-            alert = "TIER2_ML_HIGH_SUSPECTED"
+            alert = "TIER2_HIGH"
             advice = "Nghi ngờ tương tác nguy cơ cao (ngoài kho luật). Cần dược sĩ/bác sĩ kiểm tra trước khi kê đơn."
         elif prob >= tau_low:
-            alert = "TIER3_ML_MONITOR"
+            alert = "TIER3_MONITOR"
             advice = "Nguy cơ trung bình theo mô hình ML. Theo dõi lâm sàng / tra cứu bổ sung (không chặn đơn)."
         else:
-            alert = "LOW_PREDICTED_RISK"
+            alert = "LOW_RISK"
             advice = "Nguy cơ tương tác dự đoán thấp (chưa ghi nhận trong kho luật; không bảo đảm tuyệt đối an toàn)."
+
+        effect_txt = f"Dự báo ML ({model_version}): P(DDI) = {prob:.1%}"
+        if driver_note:
+            effect_txt = f"{effect_txt} {driver_note}"
 
         out = {
             "input_pair": (raw_a, raw_b),
@@ -838,16 +977,20 @@ def kiem_tra_ddi_hybrid(
             "final_alert_level": alert,
             "ml_probability": round(prob, 4),
             "top_drivers": drivers,
-            "clinical_effect": f"Dự báo ML ({model_version}): P(DDI) = {prob:.1%}",
+            "explanation_note": driver_note,
+            "clinical_effect": effect_txt,
             "management_advice": advice,
             "evidence_source": f"ML Model {model_version} (trained on DDInter + FDA/ATC)",
         }
         results.append(out)
+        expl_payload: Dict[str, Any] = {"top_drivers": drivers}
+        if driver_note:
+            expl_payload["note"] = driver_note
         audit_logs.append(
             {
                 "session_id": session_id,
-                "input_drug_a": raw_a,
-                "input_drug_b": raw_b,
+                "input_drug_a": log_a,
+                "input_drug_b": log_b,
                 "drug_id_1": id1,
                 "drug_id_2": id2,
                 "resolved_layer": "Level2_ML",
@@ -855,7 +998,7 @@ def kiem_tra_ddi_hybrid(
                 "ml_model_version": model_version,
                 "ml_probability": round(prob, 4),
                 "final_alert_level": alert,
-                "explanation_json": json.dumps({"top_drivers": drivers}, ensure_ascii=False),
+                "explanation_json": json.dumps(expl_payload, ensure_ascii=False),
                 "queried_at": now_iso,
             }
         )

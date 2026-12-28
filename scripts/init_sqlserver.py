@@ -77,13 +77,21 @@ def check_seeded(host: str, port: int, user: str, password: str, database: str) 
         return False
 
 
-def run_sql_file(conn, sql_path: Path) -> None:
+def run_sql_file(conn, sql_path: Path, consume_results: bool = False) -> List[List[tuple]]:
     sql_text = sql_path.read_text(encoding="utf-8")
     batches = split_tsql_batches(sql_text)
     print(f"[RUN] {sql_path.name} ({len(batches)} batches)")
+    result_sets: List[List[tuple]] = []
     with conn.cursor() as cur:
         for batch in batches:
             cur.execute(batch)
+            if consume_results:
+                while True:
+                    if cur.description is not None:
+                        result_sets.append(cur.fetchall())
+                    if not cur.nextset():
+                        break
+    return result_sets
 
 
 def main() -> int:
@@ -96,7 +104,15 @@ def main() -> int:
     port = int(os.environ.get("DB_PORT", "1433"))
     database = os.environ.get("DB_NAME", "DDI_CDSS")
     user = os.environ.get("DB_USER", "sa")
+    # Default password is for local Docker/Codespaces academic demo ONLY — do not reuse on public servers.
     password = os.environ.get("DB_PASS", "DdiCdss@2026!")
+
+    if database != "DDI_CDSS":
+        print(
+            f"[WARN] DB_NAME={database!r} differs from 'DDI_CDSS', but SQL scripts in sql/01..04 "
+            "explicitly create/use database 'DDI_CDSS'. Falling back to 'DDI_CDSS' for initialization."
+        )
+        database = "DDI_CDSS"
 
     wait_for_sqlserver(host, port, user, password, max_wait=args.max_wait)
 
@@ -111,10 +127,13 @@ def main() -> int:
     with _connect(host, port, user, password, "master") as conn:
         run_sql_file(conn, SQL_DIR / "01_schema.sql")
 
-    # 2. Run 02..04 on DDI_CDSS
+    # 2. Run 02..04 on DDI_CDSS (draining & verifying outputs from 04_verify_queries.sql)
     with _connect(host, port, user, password, database) as conn:
-        for name in ("02_seed_data.sql", "03_views_procs.sql", "04_verify_queries.sql"):
+        for name in ("02_seed_data.sql", "03_views_procs.sql"):
             run_sql_file(conn, SQL_DIR / name)
+
+        verify_sets = run_sql_file(conn, SQL_DIR / "04_verify_queries.sql", consume_results=True)
+        print(f"[OK] 04_verify_queries.sql executed cleanly ({len(verify_sets)} result sets verified).")
 
         with conn.cursor() as cur:
             cur.execute("SELECT @@VERSION")
@@ -129,9 +148,39 @@ def main() -> int:
                 UNION ALL SELECT 'InteractionLogs', COUNT(*) FROM dbo.InteractionLogs
                 """
             )
+            counts = dict(cur.fetchall())
             print("\nRow counts:")
-            for tbl, cnt in cur.fetchall():
+            for tbl, cnt in counts.items():
                 print(f"  - {tbl}: {cnt}")
+
+            expected = {
+                "Drugs": 34,
+                "DrugAliases": 43,
+                "DrugRules_DDI": 3,
+                "DDI_LabeledPairs": 561,
+                "vw_DDI_Pair_Features": 561,
+            }
+            for tbl, exp in expected.items():
+                if counts.get(tbl) != exp:
+                    raise RuntimeError(f"Verification failed: {tbl} count={counts.get(tbl)}, expected {exp}")
+
+            cur.execute("SELECT COUNT(*) FROM dbo.Drugs WHERE generic_name LIKE '%metformin%'")
+            if cur.fetchone()[0] != 0:
+                raise RuntimeError("Verification failed: unexpected 'metformin' row in dbo.Drugs")
+
+            cur.execute(
+                """
+                SELECT pair_id, bleeding_risk_score_sum, pk_cyp2c9_inh_sub
+                FROM dbo.fn_GetPairFeatures(N'warfarin', N'ibuprofen')
+                UNION ALL
+                SELECT pair_id, bleeding_risk_score_sum, pk_cyp2c9_inh_sub
+                FROM dbo.fn_GetPairFeatures(N'ibuprofen', N'warfarin')
+                """
+            )
+            sym_rows = cur.fetchall()
+            if len(sym_rows) != 2 or sym_rows[0] != sym_rows[1]:
+                raise RuntimeError(f"Verification failed: fn_GetPairFeatures symmetry check got {sym_rows}")
+            print("[OK] All post-init verification assertions passed.")
     return 0
 
 
