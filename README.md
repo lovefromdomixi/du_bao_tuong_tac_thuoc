@@ -2,12 +2,10 @@
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/lovefromdomixi/ddi-hybrid-cdss-ai?quickstart=1)
 
-Đồ án kết thúc học phần **AI & AI tạo sinh trong Public Health** (Trường Đại học Y tế Công cộng — HUPH), xây dựng hệ thống hỗ trợ ra quyết định lâm sàng **2 mức**:
 - **Mức 1 (Hệ luật xác định trên SQL Server):** Kế thừa **Câu 5 / Lesson 2 Classwork 10** (`frozenset`, bất biến thứ tự cặp thuốc), triển khai bằng ràng buộc chuẩn hóa `CHECK (drug_id_1 < drug_id_2)` và stored procedure `dbo.usp_CheckDDI_Level1`.
 - **Mức 2 (Học máy tổng quát hóa trên Google Colab):** Kế thừa khung **Lesson 2 Classwork 6–11** (`LogisticRegression` vs `GradientBoostingClassifier`, `GridSearchCV`, `Calibration`, `DCA`, `Risk Stratification`, `Subgroup Audit`), mở rộng thêm **`PR-AUC`** và **`SHAP TreeExplainer`**.
 
-> **Ranh giới phạm vi:** Đề tài chỉ giải quyết bài toán **tương tác thuốc – thuốc (DDI)** theo cặp (`kiem_tra_ddi_level1(don)` / `kiem_tra_ddi_hybrid(don)`). Vế **chống chỉ định theo chức năng thận (`metformin` khi `eGFR < 30`)** thuộc phần phụ trách của thành viên khác nên được **loại trừ hoàn toàn** khỏi CSDL, dữ liệu huấn luyện và mã nguồn.
-
+> **Ranh giới phạm vi:** Đề tài chỉ giải quyết bài toán **tương tác thuốc – thuốc (DDI)** theo cặp (`kiem_tra_ddi_level1(don)` / `kiem_tra_ddi_hybrid(don)`).
 ---
 
 ## 1. Cấu trúc thư mục
