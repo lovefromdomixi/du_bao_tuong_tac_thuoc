@@ -52,5 +52,5 @@ ddi_project/
   - Nhãn nhị phân (`has_ddi = 1` nếu `Major`/`Moderate`): **226 / 561 (40,3%)**.
   - 3 cặp hạt giống Câu 5 đều được kiểm chứng là `Major` trong DDInter (`warfarin + ibuprofen`, `enalapril + spironolactone`, `simvastatin + clarithromycin`).
 
-## 5. Khuyến cáo An toàn Lâm sàng
+## 3. Khuyến cáo An toàn Lâm sàng
 Nguyên mẫu chỉ phục vụ mục đích học tập và nghiên cứu **DDI theo cặp thuốc**; không bao gồm yếu tố cá thể hóa người bệnh (eGFR, chức năng gan, liều dùng, dị ứng, tương tác ≥ 3 thuốc) và **không thay thế** quyết định chuyên môn của bác sĩ/dược sĩ.
