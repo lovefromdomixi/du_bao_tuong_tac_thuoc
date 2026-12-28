@@ -13,6 +13,11 @@ DELETE FROM dbo.DrugRules_DDI;
 DELETE FROM dbo.DDI_LabeledPairs;
 DELETE FROM dbo.DrugAliases;
 DELETE FROM dbo.Drugs;
+-- Reseed IDENTITY only if rows were previously inserted (avoids 0-based ID on brand-new tables)
+IF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'dbo.DrugRules_DDI') AND last_value IS NOT NULL)
+    DBCC CHECKIDENT ('dbo.DrugRules_DDI', RESEED, 0);
+IF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'dbo.DDI_LabeledPairs') AND last_value IS NOT NULL)
+    DBCC CHECKIDENT ('dbo.DDI_LabeledPairs', RESEED, 0);
 GO
 
 -- 1. dbo.Drugs (34 outpatient drugs)

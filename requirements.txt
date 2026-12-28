@@ -1,7 +1,7 @@
 # Core ML & Data Science (matches Lesson 2 CW6-CW11 + PR-AUC & SHAP)
 numpy>=1.26
 pandas>=2.1
-scikit-learn>=1.4
+scikit-learn>=1.4,<2.0  # ddi_core auto-adapts LogisticRegression C (1.4-1.9) vs alpha (1.10+)
 scipy>=1.11
 matplotlib>=3.8
 shap>=0.45

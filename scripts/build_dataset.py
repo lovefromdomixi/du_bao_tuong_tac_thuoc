@@ -29,10 +29,8 @@ DDINTER_BASE_URL = (
     "https://ddinter.scbdd.com/static/media/download/ddinter_downloads_code_{code}.csv"
 )
 SEVERITY_RANK = {"Major": 3, "Moderate": 2, "Minor": 1, "Unknown": 0}
-DEFAULT_CACHE_DIR = Path(
-    r"C:\Users\murak\.gemini\antigravity\brain\56e345f4-4908-4ff3-a13c-f01c48103c09\scratch\ddinter_cache"
-)
-DEFAULT_PROJECT_DIR = Path(r"c:\Users\murak\Downloads\AI\ddi_project")
+DEFAULT_PROJECT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_CACHE_DIR = DEFAULT_PROJECT_DIR / "data" / "raw_ddinter"
 
 # ---------------------------------------------------------------------------
 # 34 curated outpatient drugs (metformin intentionally excluded)
@@ -816,6 +814,11 @@ def write_seed_sql(
         "DELETE FROM dbo.DDI_LabeledPairs;",
         "DELETE FROM dbo.DrugAliases;",
         "DELETE FROM dbo.Drugs;",
+        "-- Reseed IDENTITY only if rows were previously inserted (avoids 0-based ID on brand-new tables)",
+        "IF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'dbo.DrugRules_DDI') AND last_value IS NOT NULL)",
+        "    DBCC CHECKIDENT ('dbo.DrugRules_DDI', RESEED, 0);",
+        "IF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'dbo.DDI_LabeledPairs') AND last_value IS NOT NULL)",
+        "    DBCC CHECKIDENT ('dbo.DDI_LabeledPairs', RESEED, 0);",
         "GO",
         "",
         "-- 1. dbo.Drugs (34 outpatient drugs)",
@@ -957,6 +960,9 @@ def main() -> None:
         counts[sev] = counts.get(sev, 0) + 1
 
         feats = compute_symmetric_features(d1, d2)
+        # NOTE: mechanism_summary is a heuristic PK/PD tag derived deterministically from the
+        # Drugs table's PK/PD attributes (NOT an independent mechanism label from DDInter).
+        # Do NOT use this column as an independent ground-truth subgroup label in ML audits.
         mech_hint = (
             "PK+PD"
             if (feats["pk_total_inh_sub"] > 0 or feats["pk_total_ind_sub"] > 0)

@@ -116,10 +116,11 @@ CREATE TABLE dbo.InteractionLogs (
     input_drug_b      NVARCHAR(100) NOT NULL,
     drug_id_1         INT NULL REFERENCES dbo.Drugs(drug_id),
     drug_id_2         INT NULL REFERENCES dbo.Drugs(drug_id),
-    resolved_layer    VARCHAR(20) NOT NULL CHECK (resolved_layer IN ('Level1_Rule','Level2_ML','Unknown_Drug')),
+    resolved_layer    VARCHAR(30) NOT NULL CHECK (resolved_layer IN ('Level1_Rule','Level2_ML','Unknown_Drug','ML_Disabled_Fallback')),
     rule_id           INT NULL REFERENCES dbo.DrugRules_DDI(rule_id),
     ml_model_version  VARCHAR(50) NULL,
-    ml_probability    DECIMAL(5,4) NULL,
+    ml_probability    DECIMAL(5,4) NULL
+        CHECK (ml_probability IS NULL OR (ml_probability >= 0 AND ml_probability <= 1)),
     final_alert_level VARCHAR(30) NOT NULL,
     explanation_json  NVARCHAR(MAX) NULL,
     queried_at        DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
