@@ -1,17 +1,16 @@
-# DDI Hybrid CDSS — Dự báo Tương tác Thuốc (DDI) trên SQL Server 2022 & ML
+# Dự báo Tương tác Thuốc (DDI) trên SQL Server 2022 sử dụng Machine Learning
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/lovefromdomixi/du_bao_tuong_tac_thuoc?quickstart=1)
 
-Đồ án học phần **AI & AI tạo sinh trong Public Health** (Trường Đại học Y tế Công cộng — HUPH), xây dựng nguyên mẫu hệ hỗ trợ ra quyết định lâm sàng lai 2 tầng (**Hybrid CDSS**) cho bài toán **Tương tác Thuốc – Thuốc (Drug–Drug Interaction, DDI)**:
 
-- **Mức 1 — Hệ luật xác định trên SQL Server:** Kế thừa **Câu 5 / Lesson 2 Classwork 10** (`frozenset`, bất biến thứ tự cặp thuốc), triển khai với ràng buộc chuẩn hóa `CHECK (drug_id_1 < drug_id_2)`, bảng luật `dbo.DrugRules_DDI`, và stored procedure `dbo.usp_CheckDDI_Level1`.
-- **Mức 2 — Học máy tổng quát hóa (Python / Google Colab):** Kế thừa khung **Lesson 2 Classwork 6–11** (`LogisticRegression` vs `GradientBoostingClassifier`, `GridSearchCV`, `Calibration`, `DCA`, `Subgroup Audit`), mở rộng **`PR-AUC`** và **`SHAP TreeExplainer`**, đánh giá chống rò rỉ đỉnh thuốc theo 3 chế độ **C1 / C2 (Warm–Cold) / C3 (Cold–Cold)**.
 
-> **Ranh giới phạm vi:** Đề tài **chỉ** giải quyết bài toán **tương tác thuốc – thuốc (DDI)** theo cặp (`kiem_tra_ddi_level1(don)` / `kiem_tra_ddi_hybrid(don)`). Chống chỉ định theo chức năng thận của người bệnh (`metformin` khi `eGFR < 30`) được loại trừ hoàn toàn.
+- Mức 1 — Hệ luật xác định trên SQL Server
+- Mức 2 — Học máy tổng quát hóa kết hợp với Python và Colab
+Ranh giới phạm vi:Đề tài chỉ giải quyết bài toán tương tác thuốc – thuốc (DDI)theo cặp . hống chỉ định theo chức năng thận của người bệnh (metformin khi eGFR < 30) được loại trừ hoàn toàn.
 
 ---
 
-## 1. Kiến trúc Hybrid CDSS 2 tầng
+## 1. Kiến trúc Hybrid CDSS ( Hỗ trợ quyết định lâm sàng) với hệ thống 2 tầng
 
 ```text
 Đơn thuốc đầu vào (tên hoạt chất / biệt dược)
@@ -79,9 +78,9 @@ du_bao_tuong_tac_thuoc/
 
 ---
 
-## 3. Hướng dẫn Cài đặt & Chạy nhanh
+## 3.Installation
 
-### Cách 1 — Chạy nhanh cục bộ (Offline `snapshot` + `pytest`)
+### Cách 1 — Chạy nhanh để kiểm tra
 
 Không cần cài SQL Server để chạy kiểm thử và xem/chạy lại toàn bộ thực nghiệm ML:
 
@@ -94,20 +93,20 @@ pytest -v
 
 Mở `notebooks/DDI_Hybrid_CDSS_Colab.ipynb` bằng Jupyter / VS Code (mặc định `DATA_SOURCE = "snapshot"` đọc từ `data/`).
 
-### Cách 2 — Chạy trên GitHub Codespaces (SQL Server 2022 sống, 1-click)
+### Cách 2 — Chạy trên GitHub Codespaces 
 
 1. Nhấn nút **Open in GitHub Codespaces** ở đầu trang.
 2. Container tự động chạy `.devcontainer/init_codespace.sh` và `python scripts/init_sqlserver.py` để khởi tạo database `DDI_CDSS` trên SQL Server 2022.
 3. Mở `notebooks/DDI_Hybrid_CDSS_Colab.ipynb` và chọn kernel **`Python 3 (DDI CDSS)`** — biến `DDI_DEFAULT_SOURCE=mssql_remote` được đặt sẵn để đọc trực tiếp từ `dbo.vw_DDI_Pair_Features` và ghi nhật ký thật vào `dbo.InteractionLogs`.
 
-> **Lưu ý môi trường dev:** Mật khẩu mặc định `DdiCdss@2026!` trong `.devcontainer/docker-compose.yml` và `scripts/init_sqlserver.py` **chỉ dùng cho demo cục bộ/Codespaces**, không tái sử dụng cho máy chủ công khai. Nếu chạy Docker cục bộ trên Windows đang có sẵn SQL Server chiếm cổng `1433`, đổi mapping host trong `docker-compose.yml` (vd. `"14330:1433"`).
+> Lưu ý môi trường dev:Mật khẩu mặc định `DdiCdss@2026!` trong `.devcontainer/docker-compose.yml` và `scripts/init_sqlserver.py` **chỉ dùng cho demo cục bộ/Codespaces**, không tái sử dụng cho máy chủ công khai. Nếu chạy Docker cục bộ trên Windows đang có sẵn SQL Server chiếm cổng `1433`, đổi mapping host trong `docker-compose.yml` (vd. `"14330:1433"`).
 
-### Cách 3 — Chạy với SQL Server cục bộ (SSMS) hoặc Google Colab
+### Cách 3 — Chạy với SQL Server(SSMS) hoặc Google Colab
 
-**A. Khởi tạo SQL Server trên SSMS (SQL Server 2019+/2022):**
+**A. Khởi tạo SQL Server trên SSMS (yêu cầu từ phiên 2019 trở lên):**
 Mở và chạy lần lượt 4 tệp trong `sql/` theo đúng thứ tự:
 1. `sql/01_schema.sql` — tạo CSDL `DDI_CDSS` và 5 bảng với ràng buộc `CHECK` / `FK`.
-2. `sql/02_seed_data.sql` — nạp 34 thuốc, 43 aliases, 3 luật Mức 1 và 561 cặp nhãn DDInter.
+2. `sql/02_seed_data.sql` — hệ thống nạp 34 thuốc, 43 aliases, 3 luật Mức 1 và 561 cặp nhãn DDInter.
 3. `sql/03_views_procs.sql` — tạo `dbo.vw_DDI_Pair_Features`, `dbo.fn_GetPairFeatures` (hỗ trợ cả thuốc cold-start mới thêm vào `dbo.Drugs`) và `dbo.usp_CheckDDI_Level1`.
 4. `sql/04_verify_queries.sql` — kiểm tra số dòng, tính đối xứng, alias và stored procedure.
 
@@ -120,13 +119,6 @@ Mở và chạy lần lượt 4 tệp trong `sql/` theo đúng thứ tự:
 | `snapshot` *(mặc định)* | Chạy offline cục bộ hoặc Google Colab | Chỉ cần thư mục `data/` trong repo |
 | `mssql_local` | Jupyter trên Windows kết nối SQL Server local | Cài thêm `pip install pyodbc>=5.0` & **ODBC Driver 18 for SQL Server**; tùy chọn `DB_SERVER` (mặc định `localhost`), `DB_NAME` (`DDI_CDSS`) |
 | `mssql_remote` | Codespaces hoặc Google Colab nối SQL Server qua TCP | Thiết lập env hoặc **Colab Secrets**: `DB_HOST`, `DB_PORT` (`1433`), `DB_NAME` (`DDI_CDSS`), `DB_USER`, `DB_PASS` |
-
-**C. Tái lập dữ liệu & sinh lại notebook (tùy chọn):**
-
-```bash
-python scripts/build_dataset.py      # Tải 7 tệp ATC DDInter, sinh lại data/*.csv & sql/02_seed_data.sql
-python scripts/generate_notebook.py  # Sinh lại notebooks/DDI_Hybrid_CDSS_Colab.ipynb
-```
 
 ---
 
@@ -165,4 +157,4 @@ python scripts/generate_notebook.py  # Sinh lại notebooks/DDI_Hybrid_CDSS_Cola
 - **Bản chất Positive–Unlabeled của DDInter:** Có **291 / 561 cặp (51,9%)** mang nhãn `Unknown` trong DDInter được gán `has_ddi = 0` khi huấn luyện phân loại nhị phân. Nhãn `0` mang nghĩa *"chưa có bằng chứng tương tác được ghi nhận trong DDInter"*, **không** đồng nghĩa an toàn tuyệt đối (ví dụ một số cặp trùng cơ chế như `enalapril + lisinopril` được xếp `Unknown`).
 - **Quy mô mẫu & diễn giải đặc trưng:** Tập dữ liệu gồm 34 hoạt chất (`C3` chỉ có 99 cặp); các tổng hợp đối xứng (`sum`, `max`, `min`, `abs_diff`) có đa cộng tuyến tuyến tính (và 3 cột hằng số `0`), nên cần thận trọng khi diễn giải trọng số `coef_` và SHAP.
 - **Minh bạch cột `mechanism_summary`:** Giá trị `PK`/`PD/Other`/`PK+PD` trong bảng nhãn được suy dẫn từ thuộc tính PK/PD của bảng `Drugs` (không phải nhãn cơ chế độc lập từ DDInter), vì vậy kiểm toán phân nhóm chính (CW11) trong notebook đánh giá trên các trục độc lập (`Major`/`Moderate`, nhóm dược lý, và so sánh C1/C2/C3).
-- **Khuyến cáo An toàn Lâm sàng:** Nguyên mẫu chỉ phục vụ mục đích học tập và nghiên cứu **DDI theo cặp thuốc**; không bao gồm yếu tố cá thể hóa người bệnh (eGFR, chức năng gan, liều dùng, dị ứng, tương tác ≥ 3 thuốc) và **không thay thế** quyết định chuyên môn của bác sĩ/dược sĩ.
+-  **Nguyên mẫu chỉ phục vụ mục đích học tập và nghiên cứu **DDI theo cặp thuốc**,không thay thế** quyết định chuyên môn của bác sĩ/dược sĩ.
